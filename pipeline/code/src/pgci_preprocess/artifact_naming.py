@@ -4,7 +4,7 @@ One species is identified by the globally unique abbreviation of the project
 species table (``resources/species_abbreviations.tsv``).  Every artifact must
 therefore satisfy two rules:
 
-* directory and file names use ``<code>`` (``wgdi_input/<code>/<code>.cds`` …);
+* directory and file names use ``<code>`` (``analysis_v2/<code>/<code>.cds`` …);
 * every canonical gene ID is ``<code><sequence>g<order>`` (``Lcu1g0001``).
 
 The helpers in this module are deliberately cheap: preprocessing calls
@@ -24,19 +24,14 @@ ANALYSIS_REQUIRED_SUFFIXES = (
     ".new.gff",
     ".lens",
     ".qc.json",
-    ".gene_map.tsv",
-    ".chr_map.tsv",
-)
-# Written only on request (``run --keep-all``). They are the pre-filtering
-# snapshot of every candidate gene; nothing downstream reads them, and on the
-# 41-species pilot they were 51% of the bundle container (2.4 GB).
-OPTIONAL_ANALYSIS_SUFFIXES = (
     ".all.pep.fa",
     ".all.cds.fa",
     ".all.gff",
     ".all.lens",
+    ".gene_map.tsv",
+    ".chr_map.tsv",
 )
-CLEAN_REQUIRED_SUFFIXES = (".gene_map.tsv", ".chr_map.tsv", ".removed_list.tsv")
+CLEAN_REQUIRED_SUFFIXES = (".gene_map.tsv", ".chr_map.tsv", ".rejected.tsv")
 
 # Gene IDs inside a FASTA header or a GFF column.
 _GENE_ID_IN_LINE = re.compile(r"^[^\s>]+")

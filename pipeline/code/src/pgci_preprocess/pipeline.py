@@ -10,7 +10,6 @@ import uuid
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import cast
 
 from pgci_preprocess.artifact_naming import (
     ANALYSIS_REQUIRED_SUFFIXES,
@@ -29,7 +28,6 @@ from pgci_preprocess.gff_formats import (
     GffFormatError,
     apply_gwh_accessions,
     backfill_regions_from_transcripts,
-    chromosome_from_seqid,
     mrna_accession_map,
     normalize_cds_protein_ids,
     parse_with_adapter,
@@ -37,11 +35,6 @@ from pgci_preprocess.gff_formats import (
 from pgci_preprocess.input_router import InputRoutingError, select_role_source
 from pgci_preprocess.models import Anomaly, Candidate, Region
 from pgci_preprocess.organelle import MT_MIN_CORE_GENES, infer_synthetic_organelles
-from pgci_preprocess.project_paths import (
-    downloads_root,
-    is_species_directory,
-    output_dirname,
-)
 from pgci_preprocess.reports import (
     finalize_project,
     read_tsv as read_report_tsv,
@@ -92,24 +85,19 @@ class SpeciesInput:
 @dataclass(slots=True)
 class PipelineOptions:
     project_root: Path
-    # Single-layer SOP layout: traceability files (gene_map/chr_map/
-    # removed_list/chromosome_map) live next to the four-piece set inside the
-    # bundle container (``wgdi_input`` by default, ``analysis_v2`` in projects
-    # that have not been migrated yet).  The parameters are kept empty so
-    # ``__post_init__`` can resolve the project's actual container; legacy
-    # dual-layer projects can still pin ``clean_dirname`` explicitly.
-    clean_dirname: str = ""
-    analysis_dirname: str = ""
-    min_genes_per_sequence: int = 50
+    clean_dirname: str = "clean_v2"
+    analysis_dirname: str = "analysis_v2"
+    # Default preprocessing emits only the four WGDI files.  Reports, maps,
+    # full bundles, QC JSON and project indexes are opt-in.
+    write_reports: bool = False
+    # WGDI sequence filter: keep a non-organelle sequence when its length is
+    # strictly above min_length_bp_per_sequence (lens column 2) OR its
+    # representative gene count is strictly above min_genes_per_sequence
+    # (lens column 3).
+    min_genes_per_sequence: int = 500
+    min_length_bp_per_sequence: int = 10_000_000
     target_gene_coverage: float = 0.90
     max_sequences: int = 200
-    min_genes_per_chromosome: int = 0
-    # Core API default stays neutral (adaptive); the CLI/SOP default is
-    # "chromosomes" (strict chromosome-mounted selection, fail-closed).
-    sequence_mode: str = "adaptive"
-    # The pre-filtering ``.all.*`` snapshot is not read downstream and doubled
-    # bundle directory. Opt in per run with ``--keep-all``.
-    write_all_sequences: bool = False
     # Default must match the CLI: never replace an existing validated bundle
     # unless the caller opts in explicitly with overwrite=True.
     overwrite: bool = False
@@ -126,20 +114,6 @@ class PipelineOptions:
     # before they are reused, so preprocessing never reports name-compliant
     # output while the content still carries legacy gene IDs.
     migrate_legacy_artifacts: bool = True
-
-    def __post_init__(self) -> None:
-        """Fill the bundle container from the project's actual layout.
-
-        A fresh project resolves to ``wgdi_input``; a project that still has
-        ``analysis_v2`` keeps writing there until ``migrate-layout`` moves it,
-        so an upgrade never scatters one project across two containers.
-        """
-
-        active = output_dirname(self.project_root)
-        if not self.clean_dirname:
-            self.clean_dirname = active
-        if not self.analysis_dirname:
-            self.analysis_dirname = active
 
 
 class PipelineFailure(RuntimeError):
@@ -194,6 +168,53 @@ def _truthy(value: object) -> bool:
     return str(value or "").strip().casefold() in {"1", "true", "yes", "y"}
 
 
+def _fasta_id_variants(value: str) -> list[str]:
+    """Return deterministic FASTA-key variants for normalized GFF IDs.
+
+    Some NCBI/Liftoff GFF3 files use ``rna-``, ``transcript:`` or ``gene-``
+    prefixes while the CDS and protein FASTA keys retain those prefixes.  The
+    GFF parser intentionally stores normalized IDs, so matching the identical
+    key in both FASTA files is the only safe fallback.
+    """
+
+    base = value.strip()
+    if not base:
+        return []
+    return [
+        base,
+        f"rna-{base}",
+        f"transcript:{base}",
+        f"gene-{base}",
+    ]
+
+
+def _align_normalized_gff_ids(
+    transcripts: dict[str, object],
+    cds_sequences: dict[str, str],
+    pep_sequences: dict[str, str],
+) -> int:
+    """Align a normalized GFF protein ID to the identical prefixed FASTA key."""
+
+    changed = 0
+    for transcript in transcripts.values():
+        protein_ids = getattr(transcript, "protein_ids", set())
+        if len(protein_ids) != 1:
+            continue
+        current = next(iter(protein_ids))
+        if current in cds_sequences and current in pep_sequences:
+            continue
+        matches = {
+            candidate
+            for candidate in _fasta_id_variants(str(current))
+            if candidate in cds_sequences and candidate in pep_sequences
+        }
+        if len(matches) == 1:
+            getattr(transcript, "protein_ids").clear()
+            getattr(transcript, "protein_ids").add(next(iter(matches)))
+            changed += 1
+    return changed
+
+
 def load_assembly_map(project_root: Path | str) -> dict[str, str]:
     """Load official assembly identity overrides.
 
@@ -231,11 +252,11 @@ def discover_species(
     if not inventory.is_file():
         raise FileNotFoundError(f"download inventory not found: {inventory}")
 
-    downloads = downloads_root(project_root)
+    downloads = project_root / "data" / "downloads"
     directories = {
         path.name.split("_", 1)[0]: path
         for path in downloads.iterdir()
-        if is_species_directory(path)
+        if path.is_dir() and "_" in path.name
     }
     species: list[SpeciesInput] = []
     taken_codes = set(names.by_code) if names is not None else set()
@@ -548,20 +569,9 @@ def _read_genome_regions(path: Path) -> dict[str, Region]:
         else:
             genome_type = "genomic"
         chromosome_match = CHROMOSOME_LABEL_RE.search(description)
-        # Many assemblies ship headers as bare ``>Chr1`` / ``>Ajul.Chr01``
-        # without any description.  The chromosome label then lives in the
-        # seqid itself; ignoring it made strict --sequence-mode chromosomes
-        # fail closed with no_chromosome_sequences on perfectly good
-        # chromosome-level assemblies.
-        chromosome = (
-            chromosome_match.group(1)
-            if chromosome_match
-            else chromosome_from_seqid(current_id)
-        )
+        chromosome = chromosome_match.group(1) if chromosome_match else ""
         is_primary = genome_type == "genomic" and (
-            bool(chromosome_match)
-            or bool(chromosome)
-            or "OriSeqID=Chr" in description
+            bool(chromosome_match) or "OriSeqID=Chr" in description
         )
         regions[current_id] = Region(
             seqid=current_id,
@@ -596,20 +606,22 @@ def _read_genome_regions(path: Path) -> dict[str, Region]:
 def _prepare_staging(
     options: PipelineOptions,
     code: str,
-) -> tuple[Path, Path, Path, Path]:
-    clean_root = options.project_root / options.clean_dirname
+) -> tuple[Path | None, Path, Path | None, Path]:
     analysis_root = options.project_root / options.analysis_dirname
-    clean_root.mkdir(parents=True, exist_ok=True)
     analysis_root.mkdir(parents=True, exist_ok=True)
     suffix = uuid.uuid4().hex
     analysis_staging = analysis_root / f".{code}.tmp-{suffix}"
     analysis_staging.mkdir()
-    if clean_root == analysis_root:
-        # Single-layer layout: one staging directory holds every artifact.
-        clean_staging = analysis_staging
-    else:
-        clean_staging = clean_root / f".{code}.tmp-{suffix}"
+    if not options.write_reports:
+        # Build report data in a private sibling staging directory, then
+        # discard it before the four-file bundle is promoted.
+        clean_staging = analysis_root / f".{code}.reports-{suffix}"
         clean_staging.mkdir()
+        return None, analysis_root, clean_staging, analysis_staging
+    clean_root = options.project_root / options.clean_dirname
+    clean_root.mkdir(parents=True, exist_ok=True)
+    clean_staging = clean_root / f".{code}.tmp-{suffix}"
+    clean_staging.mkdir()
     return clean_root, analysis_root, clean_staging, analysis_staging
 
 
@@ -665,13 +677,69 @@ def _existing_qc(
 
 
 def _existing_outputs_present(species: SpeciesInput, options: PipelineOptions) -> bool:
-    return any(
-        (
-            options.project_root / options.analysis_dirname / code
-        ).exists()
-        or (options.project_root / options.clean_dirname / code).exists()
-        for code in (species.code, species.legacy_code)
-    )
+    for code in (species.code, species.legacy_code):
+        if (options.project_root / options.analysis_dirname / code).exists():
+            return True
+        if options.write_reports and (
+            options.project_root / options.clean_dirname / code
+        ).exists():
+            return True
+    return False
+
+
+def _existing_piece_bundle(
+    species: SpeciesInput,
+    options: PipelineOptions,
+) -> tuple[dict[str, object], str] | None:
+    """Validate an existing four-piece bundle without requiring report files."""
+
+    for artifact_code in (species.code, species.legacy_code):
+        analysis_final = options.project_root / options.analysis_dirname / artifact_code
+        gff = analysis_final / f"{artifact_code}.new.gff"
+        lens = analysis_final / f"{artifact_code}.lens"
+        cds = analysis_final / f"{artifact_code}.cds"
+        pep = analysis_final / f"{artifact_code}.pep"
+        paths = (gff, lens, cds, pep)
+        if any(not path.is_file() or path.stat().st_size == 0 for path in paths):
+            continue
+        naming_problems = bundle_name_problems(
+            analysis_final,
+            artifact_code,
+            required_suffixes=(
+                ANALYSIS_REQUIRED_SUFFIXES
+                if options.write_reports
+                else (".pep", ".cds", ".new.gff", ".lens")
+            ),
+            kind_map={".new.gff": "gff", ".cds": "fasta", ".pep": "fasta"},
+        )
+        if naming_problems:
+            continue
+        try:
+            validation = _validate_bundle(gff, lens, cds, pep)
+        except PipelineFailure:
+            continue
+        return validation, artifact_code
+    return None
+
+
+def _skipped_piece_result(
+    species: SpeciesInput,
+    validation: dict[str, object],
+    artifact_code: str,
+) -> dict[str, object]:
+    return {
+        "show_id": species.show_id,
+        "code": species.code,
+        "artifact_code": artifact_code,
+        "species": species.species,
+        "accession": species.accession,
+        "status": "SKIPPED",
+        "n_wgdi_genes": validation.get("n_genes", ""),
+        "n_wgdi_sequences": validation.get("n_sequences", ""),
+        "wgdi_ready": "not_recorded",
+        "reason": "",
+        "detail": "existing_valid_output_no_overwrite",
+    }
 
 
 def _skipped_result(
@@ -734,8 +802,11 @@ def _guard_windows_path_budget(species: SpeciesInput, options: PipelineOptions) 
         species.directory / species.cds_name,
         species.directory / species.pep_name,
         options.project_root / options.analysis_dirname / species.code,
-        options.project_root / options.clean_dirname / species.code,
     ]
+    if options.write_reports:
+        candidates.append(
+            options.project_root / options.clean_dirname / species.code
+        )
     for path in candidates:
         length = len(str(path))
         if length <= _WINDOWS_PATH_LIMIT:
@@ -750,10 +821,16 @@ def _guard_windows_path_budget(species: SpeciesInput, options: PipelineOptions) 
 
 def process_species(species: SpeciesInput, options: PipelineOptions) -> dict[str, object]:
     if not options.overwrite:
-        existing_qc = _existing_qc(species, options)
-        if existing_qc is not None:
-            qc, artifact_code = existing_qc
-            return _skipped_result(species, qc, artifact_code)
+        if options.write_reports:
+            existing_qc = _existing_qc(species, options)
+            if existing_qc is not None:
+                qc, artifact_code = existing_qc
+                return _skipped_result(species, qc, artifact_code)
+        else:
+            existing_bundle = _existing_piece_bundle(species, options)
+            if existing_bundle is not None:
+                validation, artifact_code = existing_bundle
+                return _skipped_piece_result(species, validation, artifact_code)
         if _existing_outputs_present(species, options):
             return {
                 "show_id": species.show_id,
@@ -781,7 +858,7 @@ def process_species(species: SpeciesInput, options: PipelineOptions) -> dict[str
     clean_root, analysis_root, clean_staging, analysis_staging = _prepare_staging(
         options, species.code
     )
-    clean_final = clean_root / species.code
+    clean_final = clean_root / species.code if clean_root is not None else None
     analysis_final = analysis_root / species.code
     try:
         result = _process_species_into(
@@ -790,12 +867,16 @@ def process_species(species: SpeciesInput, options: PipelineOptions) -> dict[str
             clean_staging,
             analysis_staging,
         )
-        _replace_directory(analysis_staging, analysis_final, options.overwrite)
-        if clean_staging != analysis_staging:
+        if clean_final is None:
+            _remove_staging(clean_staging, analysis_root)
+        if clean_staging is not None and clean_final is not None:
             _replace_directory(clean_staging, clean_final, options.overwrite)
+        _replace_directory(analysis_staging, analysis_final, options.overwrite)
         return result
     except PipelineFailure as exc:
-        _remove_staging(clean_staging, clean_root)
+        if clean_staging is not None:
+            staging_parent = clean_root if clean_root is not None else analysis_root
+            _remove_staging(clean_staging, staging_parent)
         _remove_staging(analysis_staging, analysis_root)
         return {
             "show_id": species.show_id,
@@ -807,7 +888,9 @@ def process_species(species: SpeciesInput, options: PipelineOptions) -> dict[str
             "detail": exc.detail,
         }
     except GffFormatError as exc:
-        _remove_staging(clean_staging, clean_root)
+        if clean_staging is not None:
+            staging_parent = clean_root if clean_root is not None else analysis_root
+            _remove_staging(clean_staging, staging_parent)
         _remove_staging(analysis_staging, analysis_root)
         return {
             "show_id": species.show_id,
@@ -819,7 +902,9 @@ def process_species(species: SpeciesInput, options: PipelineOptions) -> dict[str
             "detail": str(exc),
         }
     except Exception:
-        _remove_staging(clean_staging, clean_root)
+        if clean_staging is not None:
+            staging_parent = clean_root if clean_root is not None else analysis_root
+            _remove_staging(clean_staging, staging_parent)
         _remove_staging(analysis_staging, analysis_root)
         raise
 
@@ -827,9 +912,11 @@ def process_species(species: SpeciesInput, options: PipelineOptions) -> dict[str
 def _process_species_into(
     species: SpeciesInput,
     options: PipelineOptions,
-    clean_dir: Path,
+    clean_dir: Path | None,
     analysis_dir: Path,
 ) -> dict[str, object]:
+    if clean_dir is None:
+        raise PipelineFailure("invalid_staging", "report staging directory is missing")
     accession = _discover_accession(species, options.accession_policy)
     gff_path = species.directory / species.gff_name
     cds_path = species.directory / species.cds_name
@@ -900,16 +987,7 @@ def _process_species_into(
             # region rows and ##sequence-region directives are never touched.
             for seqid in sorted(synthetic_seqids):
                 if seqid in genome_regions:
-                    authoritative = genome_regions[seqid]
-                    synthetic = parsed.regions[seqid]
-                    # Keep the authoritative length but never discard
-                    # chromosome evidence already derived from the GFF.
-                    if synthetic.is_primary and not authoritative.is_primary:
-                        authoritative.is_primary = True
-                        authoritative.chromosome = (
-                            authoritative.chromosome or synthetic.chromosome
-                        )
-                    parsed.regions[seqid] = authoritative
+                    parsed.regions[seqid] = genome_regions[seqid]
                     region_backfill["genome"].append(seqid)
             for seqid in sorted(missing_region_seqids):
                 if seqid in genome_regions and seqid not in parsed.regions:
@@ -988,6 +1066,19 @@ def _process_species_into(
                     "internal_wildcard": report["internal_wildcard"],
                 }
             )
+    fasta_id_prefix_aligned = _align_normalized_gff_ids(
+        parsed.transcripts,
+        cds.sequences,
+        pep.sequences,
+    )
+    if fasta_id_prefix_aligned:
+        parsed.anomalies.append(
+            Anomaly(
+                "warning",
+                "fasta_id_prefix_aligned",
+                f"transcripts={fasta_id_prefix_aligned}",
+            )
+        )
     fatal_fasta = [
         item for item in [*cds.anomalies, *pep.anomalies] if item.level == "fatal"
     ]
@@ -1012,13 +1103,14 @@ def _process_species_into(
         if transcript.protein_ids:
             continue
         matched: dict[str, str] = {}
-        for value in (transcript.source_id, transcript.name):
-            if not value or value not in cds.sequences:
-                continue
-            if value in pep.sequences:
-                matched[value] = value
-            elif f"{value}.p" in pep.sequences:
-                matched[value] = f"{value}.p"
+        for base_value in (transcript.source_id, transcript.name):
+            for value in _fasta_id_variants(base_value):
+                if value not in cds.sequences:
+                    continue
+                if value in pep.sequences:
+                    matched[value] = value
+                elif f"{value}.p" in pep.sequences:
+                    matched[value] = f"{value}.p"
         if len(matched) == 1:
             protein_id, pep_key = next(iter(matched.items()))
             transcript.protein_ids = {protein_id}
@@ -1208,15 +1300,10 @@ def _process_species_into(
         options.min_genes_per_sequence,
         options.target_gene_coverage,
         options.max_sequences,
-        options.min_genes_per_chromosome,
-        sequence_mode=options.sequence_mode,
+        min_length_bp=options.min_length_bp_per_sequence,
     )
     if not sequence_selection.keep:
-        raise PipelineFailure(
-            "no_chromosome_sequences"
-            if options.sequence_mode == "chromosomes"
-            else "empty_wgdi_sequence_set"
-        )
+        raise PipelineFailure("empty_wgdi_sequence_set")
 
     nuclear_with_genes = [
         parsed.regions[seqid]
@@ -1317,62 +1404,20 @@ def _process_species_into(
     pep_out = analysis_dir / f"{code}.pep"
     gff_out = analysis_dir / f"{code}.new.gff"
     lens_out = analysis_dir / f"{code}.lens"
-    if options.write_all_sequences:
+    all_validation: dict[str, object] | None = None
+    if options.write_reports:
         _write_fasta(all_cds_path, all_cds_records)
         _write_fasta(all_pep_path, all_pep_records)
         _write_gff(all_gff_path, entries)
         _write_lens(all_lens_path, all_region_rows)
+        all_validation = _validate_bundle(
+            all_gff_path, all_lens_path, all_cds_path, all_pep_path
+        )
     _write_fasta(cds_out, selected_cds_records)
     _write_fasta(pep_out, selected_pep_records)
     _write_gff(gff_out, selected_entries)
     _write_lens(lens_out, selected_region_rows)
 
-    # Per-species chromosome inventory for human adjudication: how many WGDI
-    # chromosomes were kept and roughly how many genes each carries.
-    chromosome_rows = sorted(
-        selected_region_rows, key=lambda row: int(str(row["clean_sequence_id"]))
-    )
-    chromosomes_fields = [
-        "chromosome",
-        "source_seqid",
-        "length",
-        "gene_count",
-        "is_primary",
-    ]
-    for chromosomes_dir in dict.fromkeys((analysis_dir, clean_dir)):
-        chromosomes_path = chromosomes_dir / f"{code}.chromosome_map.tsv"
-        with chromosomes_path.open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(
-                handle, fieldnames=chromosomes_fields, delimiter="\t"
-            )
-            writer.writeheader()
-            for row in chromosome_rows:
-                region = parsed.regions[str(row["source_seqid"])]
-                writer.writerow(
-                    {
-                        "chromosome": row["clean_sequence_id"],
-                        "source_seqid": row["source_seqid"],
-                        "length": row["length"],
-                        "gene_count": row["gene_count"],
-                        "is_primary": "Y" if region.is_primary else "N",
-                    }
-                )
-
-    if options.write_all_sequences:
-        all_validation = _validate_bundle(
-            all_gff_path, all_lens_path, all_cds_path, all_pep_path
-        )
-    else:
-        # Same counters the bundle validator would report, without writing the
-        # snapshot files: every representative gene and every sequence carrying
-        # one, before chromosome filtering.
-        all_validation = {
-            "n_genes": len(entries),
-            "n_sequences": len(
-                {str(entry["clean_sequence_id"]) for entry in entries}
-            ),
-            "written": False,
-        }
     selected_validation = _validate_bundle(gff_out, lens_out, cds_out, pep_out)
 
     gene_map_path = clean_dir / f"{code}.gene_map.tsv"
@@ -1455,8 +1500,6 @@ def _process_species_into(
                 reason = "organelle_sequence"
             elif count == 0:
                 reason = "no_valid_protein_gene"
-            elif region.seqid in sequence_selection.below_floor:
-                reason = "below_min_genes_per_chromosome"
             elif region.seqid not in sequence_selection.keep:
                 reason = "outside_wgdi_sequence_set"
             writer.writerow(
@@ -1474,7 +1517,7 @@ def _process_species_into(
                 }
             )
 
-    rejected_path = clean_dir / f"{code}.removed_list.tsv"
+    rejected_path = clean_dir / f"{code}.rejected.tsv"
     with rejected_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(
             handle, fieldnames=["scope", "id", "reason", "detail"], delimiter="\t"
@@ -1536,6 +1579,7 @@ def _process_species_into(
             "region_backfilled_from_genome": len(region_backfill["genome"]),
             "region_backfilled_from_transcript": len(region_backfill["transcript"]),
             "protein_dot_normalized": protein_normalization["records"],
+            "fasta_id_prefix_aligned": fasta_id_prefix_aligned,
         },
         "region_backfill": region_backfill,
         "organelle_inference": organelle_inference,
@@ -1562,34 +1606,21 @@ def _process_species_into(
         "rejection_counts": dict(sorted(reason_counts.items())),
         "nuclear_taxa": sorted(nuclear_taxa),
         "sequence_selection": {
-            "policy": options.sequence_mode,
             "mode": sequence_selection.mode,
             "selected_genes": sequence_selection.selected_genes,
             "total_genes": sequence_selection.total_genes,
             "ratio": sequence_selection.ratio,
             "wgdi_ready": sequence_selection.ready,
+            "eligible_sequences": sequence_selection.eligible_sequences,
+            "kept_sequences": len(sequence_selection.keep),
+            "truncated": sequence_selection.truncated,
             "min_genes_per_sequence": options.min_genes_per_sequence,
+            "min_length_bp_per_sequence": options.min_length_bp_per_sequence,
             "target_gene_coverage": options.target_gene_coverage,
             "max_sequences": options.max_sequences,
-            "min_genes_per_chromosome": options.min_genes_per_chromosome,
-        },
-        "chromosome_summary": {
-            "n_chromosomes": len(chromosome_rows),
-            "total_genes": sum(int(str(row["gene_count"])) for row in chromosome_rows),
-            "n_dropped_below_floor": len(sequence_selection.below_floor),
-            "chromosomes": [
-                {
-                    "chromosome": row["clean_sequence_id"],
-                    "source_seqid": row["source_seqid"],
-                    "gene_count": row["gene_count"],
-                    "length": row["length"],
-                }
-                for row in chromosome_rows
-            ],
         },
         "all_bundle": all_validation,
         "wgdi_bundle": selected_validation,
-        "n_wgdi_sequences": selected_validation["n_sequences"],
         "gff_feature_counts": dict(sorted(parsed.feature_counts.items())),
         "anomalies": [asdict(item) for item in [*parsed.anomalies, *cds.anomalies, *pep.anomalies]],
         "artifact_naming": {
@@ -1600,33 +1631,36 @@ def _process_species_into(
         },
         "status": "OK",
     }
-    with (analysis_dir / f"{code}.qc.json").open("w", encoding="utf-8") as handle:
-        json.dump(qc, handle, ensure_ascii=False, indent=2)
-    _write_qc_record(analysis_dir / f"{code}.qc_record.md", qc)
-    for map_name in ("gene_map.tsv", "chr_map.tsv"):
-        source = clean_dir / f"{code}.{map_name}"
-        destination = analysis_dir / f"{code}.{map_name}"
-        if source != destination:
-            _link_or_copy(source, destination)
+    if options.write_reports:
+        with (analysis_dir / f"{code}.qc.json").open("w", encoding="utf-8") as handle:
+            json.dump(qc, handle, ensure_ascii=False, indent=2)
+        shutil.copy2(gene_map_path, analysis_dir / f"{code}.gene_map.tsv")
+        shutil.copy2(chr_map_path, analysis_dir / f"{code}.chr_map.tsv")
 
     naming_problems = [
         f"analysis:{problem}"
         for problem in bundle_name_problems(
             analysis_dir,
             code,
-            required_suffixes=ANALYSIS_REQUIRED_SUFFIXES,
+            required_suffixes=(
+                ANALYSIS_REQUIRED_SUFFIXES
+                if options.write_reports
+                else (".pep", ".cds", ".new.gff", ".lens")
+            ),
             kind_map={".new.gff": "gff", ".cds": "fasta", ".pep": "fasta"},
             check_dir_name=False,
         )
-    ] + [
-        f"clean:{problem}"
-        for problem in bundle_name_problems(
-            clean_dir,
-            code,
-            required_suffixes=CLEAN_REQUIRED_SUFFIXES,
-            check_dir_name=False,
-        )
     ]
+    if options.write_reports:
+        naming_problems.extend(
+            f"clean:{problem}"
+            for problem in bundle_name_problems(
+                clean_dir,
+                code,
+                required_suffixes=CLEAN_REQUIRED_SUFFIXES,
+                check_dir_name=False,
+            )
+        )
     if naming_problems:
         raise PipelineFailure("naming_mismatch", ";".join(naming_problems))
 
@@ -1639,99 +1673,20 @@ def _process_species_into(
         "assembly_build": parsed.assembly_build,
         "n_regions": len(parsed.regions),
         "n_representative_genes": len(representatives),
-        "n_all_genes": all_validation["n_genes"],
+        "n_all_genes": all_validation.get("n_genes", "") if all_validation else "",
         "n_wgdi_genes": selected_validation["n_genes"],
         "n_wgdi_sequences": selected_validation["n_sequences"],
         "sequence_mode": sequence_selection.mode,
         "retain_ratio": sequence_selection.ratio,
+        "retain_ratio_target": options.target_gene_coverage,
+        "kept_sequences": len(sequence_selection.keep),
+        "eligible_sequences": sequence_selection.eligible_sequences,
+        "truncated": sequence_selection.truncated,
         "wgdi_ready": sequence_selection.ready,
         "rejection_counts": dict(sorted(reason_counts.items())),
         "nuclear_taxa": ",".join(sorted(nuclear_taxa)),
         "n_anomalies": len(parsed.anomalies) + len(cds.anomalies) + len(pep.anomalies),
     }
-
-
-def _link_or_copy(source: Path, destination: Path) -> None:
-    """Mirror a map file between layers without duplicating its bytes.
-
-    Only used for legacy dual-layer projects (``clean_dirname`` explicitly set
-    to ``clean_v2``); the default single-layer layout writes each map once.
-    Falls back to a copy across volumes or filesystems without hard links.
-    """
-    destination.unlink(missing_ok=True)
-    try:
-        os.link(source, destination)
-    except (OSError, NotImplementedError):
-        shutil.copy2(source, destination)
-
-
-def _write_qc_record(path: Path, qc: dict[str, object]) -> None:
-    """Write the human-readable SOP traceability file ``qc_record.md``.
-
-    Derived entirely from the machine-readable QC dict; content is
-    deterministic (no timestamps) so repeated runs produce identical bytes.
-    """
-    selection = cast(dict[str, object], qc.get("sequence_selection", {}))
-    summary = cast(dict[str, object], qc.get("chromosome_summary", {}))
-    rejections = cast(dict[str, int], qc.get("rejection_counts", {}))
-    anomalies = cast(list[dict[str, str]], qc.get("anomalies", []))
-    detection = cast(dict[str, object], qc.get("format_detection", {}))
-    chromosomes = cast(list[dict[str, object]], summary.get("chromosomes", []))
-    lines = [
-        f"# QC record — {qc.get('code', '')} ({qc.get('species', '')})",
-        "",
-        f"- show_id: {qc.get('show_id', '')}",
-        f"- accession: {qc.get('accession', '')}",
-        f"- pipeline_version: {qc.get('pipeline_version', '')}",
-        f"- annotation: {qc.get('annotation_source', '')} / {qc.get('annotation_level', '')}",
-        f"- gff_format: {detection.get('format', '')}",
-        "",
-        "## Gene models",
-        "",
-        f"- genes: {qc.get('n_genes', 0)}; transcripts: {qc.get('n_transcripts', 0)}",
-        f"- candidates: {qc.get('n_candidates', 0)}; representative genes: {qc.get('n_representative_genes', 0)}",
-        f"- organelle genes excluded: {qc.get('n_organelle_genes', 0)}",
-        "",
-        "## Sequence selection",
-        "",
-        f"- mode: {selection.get('mode', '')}",
-        f"- retained genes: {selection.get('selected_genes', 0)} / {selection.get('total_genes', 0)} (ratio {selection.get('ratio', 0)})",
-        f"- wgdi_ready: {selection.get('wgdi_ready', '')}",
-        f"- chromosomes kept: {summary.get('n_chromosomes', 0)}; dropped below gene floor: {summary.get('n_dropped_below_floor', 0)}",
-        "",
-        "| chromosome | source_seqid | length | gene_count |",
-        "| --- | --- | --- | --- |",
-    ]
-    for row in chromosomes:
-        lines.append(
-            f"| {row.get('chromosome', '')} | {row.get('source_seqid', '')} "
-            f"| {row.get('length', '')} | {row.get('gene_count', '')} |"
-        )
-    lines += ["", "## Rejections (full detail: removed_list.tsv)", ""]
-    if rejections:
-        lines += ["| reason | count |", "| --- | --- |"]
-        for reason, count in rejections.items():
-            lines.append(f"| {reason} | {count} |")
-    else:
-        lines.append("No records rejected.")
-    lines += ["", "## Anomalies", ""]
-    if anomalies:
-        for item in anomalies:
-            lines.append(
-                f"- {item.get('level', '')}: {item.get('code', '')} {item.get('detail', '')}"
-            )
-    else:
-        lines.append("None.")
-    lines += [
-        "",
-        "## Audit",
-        "",
-        "- Input SHA-256 hashes and full counters: `<code>.qc.json`.",
-        "- Per-sequence keep/exclude decisions: `<code>.chr_map.tsv`.",
-        "- Chromosome count sign-off: `pgci_preprocess adjudicate` / `adjudication-status`.",
-        "",
-    ]
-    path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def _promote_legacy_bundles(
@@ -1781,29 +1736,6 @@ def _promote_legacy_bundles(
         )
 
 
-def _print_chromosome_inventory(analysis_root: Path, code: str) -> None:
-    """Show the kept chromosomes and their gene counts to whoever invoked run.
-
-    The reviewer needs the count and the per-chromosome gene counts at call
-    time, not only in a file they would have to open separately.
-    """
-
-    path = analysis_root / code / f"{code}.chromosome_map.tsv"
-    if not path.is_file():
-        return
-    try:
-        with path.open(encoding="utf-8", newline="") as handle:
-            rows = list(csv.DictReader(handle, delimiter="\t"))
-    except OSError:
-        return
-    if not rows:
-        return
-    pairs = "  ".join(f"{row['chromosome']}:{row['gene_count']}" for row in rows)
-    # ASCII labels: run must not crash on a non-UTF-8 Windows console (cp1252).
-    print(f"    chromosomes {len(rows)} (id:genes) {pairs}", flush=True)
-    print(f"    inventory: {path}", flush=True)
-
-
 def run_project(
     project_root: Path | str,
     *,
@@ -1831,7 +1763,11 @@ def run_project(
     }
 
     results: list[dict[str, object]] = []
-    if options.migrate_legacy_artifacts and not options.overwrite:
+    if (
+        options.write_reports
+        and options.migrate_legacy_artifacts
+        and not options.overwrite
+    ):
         _promote_legacy_bundles(options, species)
     for item in species:
         try:
@@ -1855,10 +1791,6 @@ def run_project(
             f"reason={result.get('reason', '')}",
             flush=True,
         )
-        if result.get("status") in {"OK", "SKIPPED"}:
-            _print_chromosome_inventory(
-                project_root / options.analysis_dirname, item.code
-            )
 
     species_rows = [
         {
@@ -1876,7 +1808,7 @@ def run_project(
         }
         for item in all_species
     ]
-    if species:
+    if species and options.write_reports:
         finalize_project(
             project_root,
             species_rows=species_rows,

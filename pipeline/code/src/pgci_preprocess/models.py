@@ -105,5 +105,12 @@ class SequenceSelection:
     total_genes: int
     ratio: float
     ready: str
-    below_floor: set[str] = field(default_factory=set)
+    #: Sequences that passed the hard length/gene filter before the
+    #: ``max_sequences`` cap was applied.  ``len(keep) < eligible_sequences``
+    #: means the bundle was truncated and should be reported as such.
+    eligible_sequences: int = 0
+
+    @property
+    def truncated(self) -> bool:
+        return len(self.keep) < self.eligible_sequences
 

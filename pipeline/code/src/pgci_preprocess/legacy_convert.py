@@ -20,7 +20,6 @@ from pgci_preprocess.pipeline import (
     SpeciesInput,
     process_species,
 )
-from pgci_preprocess.project_paths import downloads_root as resolve_downloads_root
 from pgci_preprocess.reports import finalize_project, read_tsv
 from pgci_preprocess.species_names import (
     load_species_names,
@@ -32,6 +31,10 @@ COMPRESSION_RE = r"(?:\.(?:gz|bz2|xz|zip))?"
 CDS_RE = re.compile(rf"\.(?:fa|fasta|fna|cds){COMPRESSION_RE}$", re.IGNORECASE)
 PEP_RE = re.compile(rf"\.(?:fa|fasta|faa|pep){COMPRESSION_RE}$", re.IGNORECASE)
 ALTERNATE_PARTS = {"alt_annotation", "manual_annotation"}
+ACCESSION_IN_NAME_RE = re.compile(
+    r"^((?:GC[AF]_\d+\.\d+|GWH[A-Z0-9]+(?:\.\d+)?))",
+    re.IGNORECASE,
+)
 
 
 class LegacyConversionError(RuntimeError):
@@ -50,21 +53,23 @@ def _truthy(value: object) -> bool:
 
 
 def default_downloads_root(project_root: Path | str) -> Path:
-    """Resolve the raw download root for the legacy folder-scan converter.
-
-    Prefers an explicit ``01_DATA_DOWNLOAD`` sibling of old lab trees, then the
-    shared layout resolver (``data/`` with ``data/downloads`` compatibility).
-    """
+    """Resolve the legacy raw download root from the project layout."""
 
     project = Path(project_root).resolve()
     candidate = project.parents[2] / "01_DATA_DOWNLOAD" / "data" / "downloads"
     if candidate.is_dir():
         return candidate
-    return resolve_downloads_root(project)
+    return project / "data" / "downloads"
 
 
 def find_bundle_files(folder: Path, *, include_alt: bool = False) -> BundleFiles | None:
-    """Return the largest plausible GFF/CDS/PEP triplet in a species folder."""
+    """Return the largest plausible GFF/CDS/PEP triplet in a species folder.
+
+    The GFF is chosen first, then CDS and PEP are restricted to files sharing
+    its assembly accession when possible.  Picking each role's largest file
+    independently can pair a v1 genome annotation with v2 CDS/PEP, which loads
+    mismatched coordinates into the same bundle.
+    """
 
     gff_candidates: list[Path] = []
     cds_candidates: list[Path] = []
@@ -86,11 +91,30 @@ def find_bundle_files(folder: Path, *, include_alt: bool = False) -> BundleFiles
                 pep_candidates.append(path)
     if not (gff_candidates and cds_candidates and pep_candidates):
         return None
+    gff = max(gff_candidates, key=lambda path: path.stat().st_size)
+    accession = _name_accession(gff.name)
     return BundleFiles(
-        gff=max(gff_candidates, key=lambda path: path.stat().st_size),
-        cds=max(cds_candidates, key=lambda path: path.stat().st_size),
-        pep=max(pep_candidates, key=lambda path: path.stat().st_size),
+        gff=gff,
+        cds=_largest_with_accession(cds_candidates, accession),
+        pep=_largest_with_accession(pep_candidates, accession),
     )
+
+
+def _name_accession(filename: str) -> str:
+    match = ACCESSION_IN_NAME_RE.match(filename)
+    return match.group(1).casefold() if match else ""
+
+
+def _largest_with_accession(candidates: list[Path], accession: str) -> Path:
+    if accession:
+        matching = [
+            path
+            for path in candidates
+            if _name_accession(path.name) == accession
+        ]
+        if matching:
+            candidates = matching
+    return max(candidates, key=lambda path: path.stat().st_size)
 
 
 def discover_species_directory(downloads_root: Path, show_id: str) -> Path | None:
@@ -179,9 +203,11 @@ def run_legacy_conversion(
     gff_format: str = "auto",
     protein_normalization: str = "auto",
     accession_policy: str = "legacy",
-    min_genes_per_sequence: int = 50,
+    min_genes_per_sequence: int = 500,
+    min_length_bp_per_sequence: int = 10_000_000,
     target_gene_coverage: float = 0.90,
     max_sequences: int = 200,
+    write_reports: bool = False,
 ) -> list[dict[str, object]]:
     project = Path(project_root).resolve()
     rows = load_targets(status_table)
@@ -207,8 +233,10 @@ def run_legacy_conversion(
         protein_normalization=protein_normalization,
         accession_policy=accession_policy,
         min_genes_per_sequence=min_genes_per_sequence,
+        min_length_bp_per_sequence=min_length_bp_per_sequence,
         target_gene_coverage=target_gene_coverage,
         max_sequences=max_sequences,
+        write_reports=write_reports,
     )
     species_rows: list[dict[str, object]] = []
     results: list[dict[str, object]] = []
@@ -258,7 +286,7 @@ def run_legacy_conversion(
         results.append(process_species(species, options))
 
     processed_codes = {str(result.get("code", "")) for result in results if result.get("code")}
-    if species_rows:
+    if species_rows and write_reports:
         finalize_project(
             project,
             species_rows=species_rows,

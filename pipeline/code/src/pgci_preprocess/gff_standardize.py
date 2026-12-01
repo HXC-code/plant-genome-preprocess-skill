@@ -8,7 +8,6 @@ from urllib.parse import unquote
 
 from pgci_preprocess.fasta import open_text
 from pgci_preprocess.gff_formats import GffFormatError, detect_gff_format
-from pgci_preprocess.project_paths import downloads_root, is_species_directory
 from pgci_preprocess.reports import read_tsv_with_fields, write_tsv
 from pgci_preprocess.species_names import resolve_show_ids, resolve_species_code
 
@@ -232,11 +231,11 @@ def normalize_gff_species(
         show_ids,
         explicit_path=species_names_path,
     )
-    downloads = downloads_root(project)
+    downloads = project / "data" / "downloads"
     directories = {
         path.name.split("_", 1)[0]: path
         for path in downloads.iterdir()
-        if is_species_directory(path)
+        if path.is_dir() and "_" in path.name
     }
 
     results: list[SpeciesNormalizationResult] = []

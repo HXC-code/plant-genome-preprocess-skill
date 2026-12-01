@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import os
 import re
@@ -11,12 +12,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pgci_preprocess.artifact_naming import is_canonical_gene_id
-from pgci_preprocess.adjudication import gate_status_from_qc
-from pgci_preprocess.project_paths import index_file, is_legacy_output, output_dirname
 from pgci_preprocess.readiness import extract_qc_readiness
 from pgci_preprocess.species_names import load_species_names
 
 INDEX_RELATIVE = Path("resources") / "wgdi_v2_index.tsv"
+MANIFEST_RELATIVE = Path("resources") / "wgdi_v2_manifest_sha256.tsv"
 LEGACY_DIR_RE = re.compile(r"^s\d+$")
 BUNDLE_KEYS = ("pep", "cds", "gff", "lens")
 SPECIES_DIR_RE = re.compile(r"^s\d+$")
@@ -34,12 +34,9 @@ PROTEIN_ALPHABET = frozenset("ACDEFGHIKLMNPQRSTVWYBXZUOJ*")
 class ValidationOptions:
     project_root: Path
     expected_count: int | None = None
-    # ``wgdi_input`` bundles are already WGDI-shaped, so no extra root-level
-    # compatibility directory is required.  ``None`` means "decide from the
-    # project's actual layout"; legacy projects keep the check by default.
-    require_compat_links: bool | None = None
+    require_compat_links: bool = True
+    verify_hashes: bool = True
     allow_not_ready: bool = False
-    require_adjudication: bool = False
     report_path: Path | None = None
 
 
@@ -60,23 +57,12 @@ def resolve_layout(project_root: Path | str) -> tuple[Path, Path]:
     raise FileNotFoundError(f"wgdi_v2_index.tsv not found under {project_root}")
 
 
-def _same_content(left: Path, right: Path) -> bool:
-    """Byte-for-byte comparison without keeping hash artifacts.
-
-    Compatibility directories are hard links, so :func:`os.path.samefile` is
-    the normal fast path. This is only the cross-volume fallback.
-    """
-
-    if left.stat().st_size != right.stat().st_size:
-        return False
-    with left.open("rb") as handle_left, right.open("rb") as handle_right:
-        while True:
-            block_left = handle_left.read(1 << 20)
-            block_right = handle_right.read(1 << 20)
-            if block_left != block_right:
-                return False
-            if not block_left:
-                return True
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _safe_project_path(project_root: Path, relative: str) -> Path:
@@ -89,6 +75,17 @@ def _safe_project_path(project_root: Path, relative: str) -> Path:
 def _read_index(path: Path) -> list[dict[str, str]]:
     with path.open(encoding="utf-8", newline="") as handle:
         return list(csv.DictReader(handle, delimiter="\t"))
+
+
+def _read_hash_manifest(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        return {}
+    with path.open(encoding="utf-8", newline="") as handle:
+        return {
+            row["relative_path"]: row["sha256"]
+            for row in csv.DictReader(handle, delimiter="\t")
+            if row.get("relative_path") and row.get("sha256")
+        }
 
 
 def _check_fasta(path: Path, kind: str) -> tuple[set[str], list[str]]:
@@ -141,8 +138,6 @@ def _check_species(
     *,
     expected_code: str = "",
     allow_not_ready: bool = False,
-    project_root: Path | None = None,
-    require_adjudication: bool = False,
 ) -> tuple[dict[str, object], set[str]]:
     code = row.get("code", "").strip()
     canonical_code = expected_code.strip() or code
@@ -310,12 +305,6 @@ def _check_species(
                 selection = qc.get("sequence_selection")
                 ratio = selection.get("ratio", "") if isinstance(selection, dict) else ""
                 problems.append(f"wgdi_not_ready_low_coverage:ratio={ratio}")
-            if require_adjudication and project_root is not None:
-                status = gate_status_from_qc(
-                    project_root, canonical_code, qc_path, qc
-                )
-                if status != "ok":
-                    problems.append(f"adjudication_{status}")
         except (OSError, ValueError, json.JSONDecodeError):
             problems.append("qc_unreadable")
     else:
@@ -387,7 +376,7 @@ def validate_project(options: ValidationOptions) -> ValidationReport:
     workspace, canonical_root = resolve_layout(options.project_root)
     index_path = canonical_root / INDEX_RELATIVE
     index_rows = _read_index(index_path)
-    report_path = options.report_path or index_file(workspace, "data-validation-report.tsv")
+    report_path = options.report_path or workspace / "data-validation-report.tsv"
     rows: list[dict[str, object]] = []
     names = load_species_names(canonical_root)
     # 没有缩写表时跳过命名审计：validate 只校验数据完整性，命名问题由
@@ -407,9 +396,7 @@ def validate_project(options: ValidationOptions) -> ValidationReport:
 
     legacy_dirs = sorted(
         f"{layer}/{path.name}"
-        for layer in dict.fromkeys(
-            (output_dirname(canonical_root), "analysis_v2", "clean_v2")
-        )
+        for layer in ("analysis_v2", "clean_v2")
         for path in (canonical_root / layer).glob("s*")
         if path.is_dir() and LEGACY_DIR_RE.fullmatch(path.name)
     )
@@ -490,8 +477,6 @@ def validate_project(options: ValidationOptions) -> ValidationReport:
             canonical_root,
             expected_code=display_code(row),
             allow_not_ready=options.allow_not_ready,
-            project_root=options.project_root,
-            require_adjudication=options.require_adjudication,
         )
         code = display_code(row)
         result["code"] = code
@@ -506,10 +491,43 @@ def validate_project(options: ValidationOptions) -> ValidationReport:
                 global_gene_ids[gene_id] = code
         rows.append(result)
 
-    require_compat_links = options.require_compat_links
-    if require_compat_links is None:
-        require_compat_links = is_legacy_output(canonical_root)
-    if require_compat_links:
+    if options.verify_hashes:
+        hash_manifest = _read_hash_manifest(canonical_root / MANIFEST_RELATIVE)
+        if not hash_manifest:
+            rows.append(
+                {
+                    "code": "_hashes",
+                    "status": "FAIL",
+                    "genes": "",
+                    "sequences": "",
+                    "pep": "",
+                    "cds": "",
+                    "gff": "",
+                    "lens": "",
+                    "problems": "hash_manifest_missing_or_empty",
+                }
+            )
+        else:
+            for row in index_rows:
+                code = display_code(row)
+                problems = []
+                for key in BUNDLE_KEYS:
+                    relative = row.get(key, "")
+                    expected_hash = hash_manifest.get(relative)
+                    try:
+                        path = _safe_project_path(canonical_root, relative)
+                    except ValueError:
+                        problems.append(f"unsafe_hash_path:{key}")
+                        continue
+                    if not expected_hash:
+                        problems.append(f"hash_missing:{key}")
+                    elif not path.is_file() or _sha256(path) != expected_hash:
+                        problems.append(f"hash_mismatch:{key}")
+                if problems:
+                    for problem in problems:
+                        _add_species_problem(rows, code, problem)
+
+    if options.require_compat_links:
         expected_codes = {display_code(row) for row in index_rows}
         known_species_dirs = set(expected_codes)
         known_species_dirs.update(
@@ -533,7 +551,7 @@ def validate_project(options: ValidationOptions) -> ValidationReport:
                         same = os.path.samefile(source, destination)
                     except OSError:
                         same = False
-                    if not same and not _same_content(source, destination):
+                    if not same and _sha256(source) != _sha256(destination):
                         problems.append(f"compat_content_mismatch_{key}")
             if problems:
                 for problem in problems:
@@ -572,10 +590,6 @@ def validate_project(options: ValidationOptions) -> ValidationReport:
 def sync_compat_links(canonical_root: Path | str, workspace: Path | str) -> list[str]:
     canonical_root = Path(canonical_root).resolve()
     workspace = Path(workspace).resolve()
-    if not is_legacy_output(canonical_root):
-        # ``wgdi_input/<code>`` already holds ``<code>.pep/.cds/.new.gff/.lens``;
-        # duplicating it at the project root would only add clutter.
-        return []
     index_rows = _read_index(canonical_root / INDEX_RELATIVE)
     names = load_species_names(canonical_root)
     messages: list[str] = []

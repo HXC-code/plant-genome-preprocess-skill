@@ -1,0 +1,8 @@
+# 物种代码	说明（第二列随便写，方便人看）
+# 代码要求：短、唯一、与 pep/cds/gff 里序列名前缀一致，例 Ath_AT1G01010 的 "Ath"
+Ath	Arabidopsis_thaliana
+Aly	Arabidopsis_lyrata
+Cru	Capsella_rubella
+Bna	Brassica_napus
+Bst	Brassica_rapa
+Esa	Eutrema_salsugineum

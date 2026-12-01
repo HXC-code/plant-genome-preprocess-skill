@@ -44,7 +44,7 @@ def test_release_archive_has_handoff_material_and_no_vendored_wgdi(
         assert "wgdi_pipeline/.gitattributes" in names
         assert "wgdi_pipeline/.gitignore" in names
         assert "wgdi_pipeline/LICENSE" in names
-        assert "wgdi_pipeline/VALIDATION.md" in names
+        assert "wgdi_pipeline/VALIDATION.md" not in names
         assert "wgdi_pipeline/THIRD_PARTY_NOTICES.md" in names
         assert "wgdi_pipeline/run_homology.sh" in names
         assert "wgdi_pipeline/code/tools/generate_wgdi_configs.py" in names
@@ -52,10 +52,7 @@ def test_release_archive_has_handoff_material_and_no_vendored_wgdi(
         assert "wgdi_pipeline/code/tools/pal2nal.v14/pal2nal.pl" not in names
         assert "wgdi_pipeline/PACKAGE_SHA256.tsv" in names
         assert "wgdi_pipeline/PACKAGE_INFO.json" in names
-        assert (
-            f"wgdi_pipeline/validation/{RECEIPT_NAME}"
-            in names
-        )
+        assert not any(name.startswith("wgdi_pipeline/validation/") for name in names)
         assert not any("/vendor/" in name for name in names)
         for name in names:
             arc = name.removeprefix("wgdi_pipeline/")
@@ -67,7 +64,7 @@ def test_release_archive_has_handoff_material_and_no_vendored_wgdi(
             archive.read("wgdi_pipeline/PACKAGE_INFO.json").decode("utf-8")
         )
         assert info["file_count"] > 100
-        assert info["release_gate"] == "VALIDATION.md"
+        assert info["release_gate"] == "in-memory four-piece validation; no report files"
 
     recovered = tmp_path / "recovered"
     with zipfile.ZipFile(output) as archive:
@@ -100,23 +97,13 @@ def test_skill_mirror_uses_the_same_shared_wrappers(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert (pipeline / "run_homology.sh").is_file()
-    assert "--mode" in (pipeline / "2gen_wgdi_conf.sh").read_text(
+    assert "--mode different" in (pipeline / "4run_wgdi_different.sh").read_text(
         encoding="utf-8"
     )
-    assert (pipeline / "3run_wgdi.sh").is_file()
-    assert (pipeline / "_pgci_env.sh").is_file()
-    for legacy in (
-        "2run_pre_wgdi.sh",
-        "3blast_to_wgdi.sh",
-        "4run_wgdi_different.sh",
-        "5run_wgdi_same.sh",
-        "6run_wgdi.sh",
-    ):
-        assert not (pipeline / legacy).exists(), legacy
-    assert (pipeline / "validation" / RECEIPT_NAME).is_file()
+    assert not (pipeline / "validation" / RECEIPT_NAME).exists()
     assert (pipeline / "code" / "tools" / "install_pal2nal.py").is_file()
     assert (pipeline / "code" / "docs" / "HANDOFF.md").is_file()
-    assert not (pipeline / "code" / "docs" / "REVIEW-README.md").exists()
+    assert (pipeline / "code" / "docs" / "REVIEW-README.md").is_file()
     assert (pipeline / "code" / "resources" / "species_abbreviations.tsv").is_file()
     assert f'version = "{__version__}"' in (
         pipeline / "code" / "pyproject.toml"

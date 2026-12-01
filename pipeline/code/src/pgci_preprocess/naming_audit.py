@@ -8,8 +8,7 @@ non-zero when any rule is violated.  Rules:
 * every download directory ``<show_id>_<Order>_<Family>(<Species>)`` has a
   table row (and its Latin name agrees with the table);
 * every index row uses the table abbreviation as ``code`` and its artifact
-  paths point at ``analysis_v2/<code>/<code>.*`` (single-layer layout; legacy
-  projects may still carry ``clean_v2/<code>/<code>.*``);
+  paths point at ``analysis_v2/<code>/<code>.*`` / ``clean_v2/<code>/<code>.*``;
 * the first gene ID of ``<code>.new.gff/.cds/.pep`` is ``<code><seq>g<order>``;
 * no legacy ``s<show_id>`` artifact directory remains under either layer.
 """
@@ -21,16 +20,9 @@ from pathlib import Path
 
 from pgci_preprocess.artifact_naming import (
     ANALYSIS_REQUIRED_SUFFIXES,
-    CLEAN_REQUIRED_SUFFIXES,
     bundle_name_problems,
     first_gene_id,
     is_canonical_gene_id,
-)
-from pgci_preprocess.project_paths import (
-    downloads_root,
-    is_species_directory,
-    output_dirname,
-    output_root,
 )
 from pgci_preprocess.reports import read_tsv, write_tsv
 from pgci_preprocess.species_names import (
@@ -70,12 +62,12 @@ class NamingAuditReport:
 
 
 def _download_index(project_root: Path) -> dict[str, str]:
-    downloads = downloads_root(project_root)
+    downloads = project_root / "data" / "downloads"
     mapping: dict[str, str] = {}
     if not downloads.is_dir():
         return mapping
     for path in downloads.iterdir():
-        if is_species_directory(path):
+        if path.is_dir() and "_" in path.name:
             mapping.setdefault(path.name.split("_", 1)[0], path.name)
     return mapping
 
@@ -102,7 +94,7 @@ def audit_naming(project_root: Path | str, *, table_path: Path | str | None = No
     }
     legacy_dirs = sorted(
         f"{layer}/{path.name}"
-        for layer in dict.fromkeys((output_dirname(canonical_root), "analysis_v2", "clean_v2"))
+        for layer in ("analysis_v2", "clean_v2")
         for path in (canonical_root / layer).glob("s*")
         if path.is_dir() and path.name[1:].isdigit()
     )
@@ -180,7 +172,7 @@ def audit_naming(project_root: Path | str, *, table_path: Path | str | None = No
                 if code and not Path(relative).name.startswith(f"{code}."):
                     problems.append(f"index_file_not_code:{key}:{relative}")
             if code:
-                analysis_dir = output_root(canonical_root) / code
+                analysis_dir = canonical_root / "analysis_v2" / code
                 clean_dir = canonical_root / "clean_v2" / code
                 if analysis_dir.is_dir():
                     problems.extend(
@@ -209,21 +201,7 @@ def audit_naming(project_root: Path | str, *, table_path: Path | str | None = No
                                 )
                 else:
                     problems.append("analysis_bundle_missing")
-                if clean_dir.is_dir():
-                    # Legacy dual-layer project: the evidence layer exists.
-                    pass
-                elif analysis_dir.is_dir():
-                    # Single-layer layout: traceability files must sit next to
-                    # the four-piece set inside the bundle directory.
-                    problems.extend(
-                        bundle_name_problems(
-                            analysis_dir,
-                            code,
-                            required_suffixes=CLEAN_REQUIRED_SUFFIXES,
-                            check_dir_name=False,
-                        )
-                    )
-                else:
+                if not clean_dir.is_dir():
                     problems.append("clean_bundle_missing")
         report.rows.append(
             {

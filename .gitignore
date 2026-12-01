@@ -1,17 +1,7 @@
 __pycache__/
 *.py[cod]
-*.egg-info/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-.venv/
-.wgdi-env/
 .wgdi_python
-external/
-dist/
-smoke_*/
-_pipeline_logs/
-_pipeline_state/
-
-# Machine-specific path map written by `discover` (never ship between computers)
-.pgci-machine.json
+pipeline/vendor/_Bio_py311_unused/

@@ -3,45 +3,38 @@ from __future__ import annotations
 import csv
 import gzip
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
-
-import pytest
+from types import SimpleNamespace
 
 from pgci_preprocess.pipeline import (
     PipelineOptions,
-    _read_genome_regions,
+    _align_normalized_gff_ids,
+    _fasta_id_variants,
     discover_species,
     process_species,
     run_project,
 )
-from pgci_preprocess.reports import read_tsv
 from pgci_preprocess.validate import ValidationOptions, validate_project
-
-
-def test_genome_regions_recognise_chromosome_seqids_without_description(
-    tmp_path: Path,
-) -> None:
-    genome = tmp_path / "genome.fa"
-    genome.write_text(
-        ">Chr1\nACGT\n"
-        ">Ajul.Chr01\nACGTACGT\n"
-        ">NW_026555332.1 unplaced genomic scaffold\nACGT\n",
-        encoding="utf-8",
-    )
-    regions = _read_genome_regions(genome)
-    assert regions["Chr1"].is_primary is True
-    assert regions["Chr1"].chromosome == "1"
-    assert regions["Ajul.Chr01"].is_primary is True
-    assert regions["Ajul.Chr01"].chromosome == "1"
-    assert regions["NW_026555332.1"].is_primary is False
 
 
 def _write_gz(path: Path, text: str) -> None:
     with gzip.open(path, "wt", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
+
+
+def test_normalized_gff_ids_align_to_prefixed_fasta_keys() -> None:
+    transcript = SimpleNamespace(protein_ids={"XM_000000001.1"})
+    transcripts = {"XM_000000001.1": transcript}
+
+    changed = _align_normalized_gff_ids(
+        transcripts,
+        {"rna-XM_000000001.1": "ATGAAATAA"},
+        {"rna-XM_000000001.1": "MK"},
+    )
+
+    assert changed == 1
+    assert transcript.protein_ids == {"rna-XM_000000001.1"}
+    assert "rna-XM_000000001.1" in _fasta_id_variants("XM_000000001.1")
 
 
 def _make_project(tmp_path: Path, *, nuclear_taxon_2: bool = False) -> tuple[Path, Path]:
@@ -146,7 +139,7 @@ def test_end_to_end_builds_consistent_wgdi_bundle(tmp_path: Path) -> None:
     result = process_species(species, options)
 
     assert result["status"] == "OK"
-    analysis = project / "wgdi_input" / "s1"
+    analysis = project / "analysis_v2" / "s1"
     assert (analysis / "s1.new.gff").is_file()
     assert (analysis / "s1.lens").is_file()
     assert (analysis / "s1.cds").is_file()
@@ -170,6 +163,33 @@ def test_end_to_end_builds_consistent_wgdi_bundle(tmp_path: Path) -> None:
     assert pep_ids == cds_ids == gff_ids
 
 
+def test_default_preprocessing_writes_only_four_wgdi_files(tmp_path: Path) -> None:
+    project, _ = _make_project(tmp_path)
+    species = discover_species(project)[0]
+    options = PipelineOptions(
+        project_root=project,
+        min_genes_per_sequence=0,
+        target_gene_coverage=0.9,
+        max_sequences=200,
+    )
+
+    result = process_species(species, options)
+
+    assert result["status"] == "OK"
+    analysis = project / "analysis_v2" / "s1"
+    assert {path.name for path in analysis.iterdir()} == {
+        "s1.pep",
+        "s1.cds",
+        "s1.new.gff",
+        "s1.lens",
+    }
+    assert not (project / "clean_v2").exists()
+    resources = project / "resources"
+    assert not (resources / "stage_preprocess_v2_summary.tsv").exists()
+    assert not (resources / "wgdi_v2_index.tsv").exists()
+    assert not (resources / "wgdi_v2_manifest_sha256.tsv").exists()
+
+
 def test_validate_rejects_not_ready_bundle_unless_explicitly_allowed(
     tmp_path: Path,
 ) -> None:
@@ -181,9 +201,10 @@ def test_validate_rejects_not_ready_bundle_unless_explicitly_allowed(
             min_genes_per_sequence=0,
             target_gene_coverage=0.9,
             max_sequences=200,
+            write_reports=True,
         ),
     )
-    qc_path = project / "wgdi_input" / "s1" / "s1.qc.json"
+    qc_path = project / "analysis_v2" / "s1" / "s1.qc.json"
     qc = json.loads(qc_path.read_text(encoding="utf-8"))
     qc["sequence_selection"]["wgdi_ready"] = "no"
     qc["sequence_selection"]["ratio"] = 0.25
@@ -193,6 +214,7 @@ def test_validate_rejects_not_ready_bundle_unless_explicitly_allowed(
         ValidationOptions(
             project_root=project,
             require_compat_links=False,
+            verify_hashes=False,
         )
     )
     assert not strict.ok
@@ -202,116 +224,11 @@ def test_validate_rejects_not_ready_bundle_unless_explicitly_allowed(
         ValidationOptions(
             project_root=project,
             require_compat_links=False,
+            verify_hashes=False,
             allow_not_ready=True,
         )
     )
     assert archival.ok
-
-
-def test_all_snapshot_is_opt_in_and_dedupes_gene_map(tmp_path: Path) -> None:
-    """The pre-filtering .all.* snapshot is opt-in; one output layer only."""
-
-    project, _ = _make_project(tmp_path)
-    results = run_project(
-        project,
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=0),
-    )
-    code = str(results[0]["code"])
-    analysis = project / "wgdi_input" / code
-
-    # four-piece set is present, the pre-filtering snapshot is not written
-    for suffix in (".pep", ".cds", ".new.gff", ".lens"):
-        assert (analysis / f"{code}{suffix}").is_file(), suffix
-    for suffix in (".all.pep.fa", ".all.cds.fa", ".all.gff", ".all.lens"):
-        assert not (analysis / f"{code}{suffix}").exists(), suffix
-
-    # single-layer layout: traceability files sit next to the four-piece set,
-    # each exactly once; no clean_v2 evidence layer is created
-    for suffix in (".gene_map.tsv", ".chr_map.tsv", ".removed_list.tsv", ".chromosome_map.tsv"):
-        assert (analysis / f"{code}{suffix}").is_file(), suffix
-    assert not (project / "clean_v2").exists()
-
-    # the index must not point at files that were deliberately not written
-    row = next(
-        item
-        for item in read_tsv(project / "resources" / "wgdi_v2_index.tsv")
-        if item["code"] == code
-    )
-    assert row["all_pep"] == "" and row["all_lens"] == ""
-    assert row["pep"].endswith(f"{code}.pep")
-
-    assert results[0]["n_all_genes"] >= results[0]["n_wgdi_genes"]
-
-
-def test_keep_all_writes_the_snapshot_and_indexes_it(tmp_path: Path) -> None:
-    project, _ = _make_project(tmp_path)
-    results = run_project(
-        project,
-        options=PipelineOptions(
-            project_root=project,
-            min_genes_per_sequence=0,
-            write_all_sequences=True,
-        ),
-    )
-    code = str(results[0]["code"])
-    analysis = project / "wgdi_input" / code
-    for suffix in (".all.pep.fa", ".all.cds.fa", ".all.gff", ".all.lens"):
-        assert (analysis / f"{code}{suffix}").is_file(), suffix
-    row = next(
-        item
-        for item in read_tsv(project / "resources" / "wgdi_v2_index.tsv")
-        if item["code"] == code
-    )
-    assert row["all_pep"].endswith(f"{code}.all.pep.fa")
-
-
-def test_run_shows_chromosome_inventory_to_the_caller(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    project, _ = _make_project(tmp_path)
-    run_project(
-        project,
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=0),
-    )
-    out = capsys.readouterr().out
-    assert "chromosomes " in out
-    assert ".chromosome_map.tsv" in out
-    # per-chromosome gene counts must be visible, not only the sequence count
-    assert "1:" in out
-    # the inventory line must stay ASCII so a cp1252 console cannot crash run
-    inventory = [
-        line for line in out.splitlines() if "(id:genes)" in line
-    ]
-    assert inventory
-    assert all(line.isascii() for line in inventory)
-
-
-def test_run_survives_a_non_utf8_windows_console(tmp_path: Path) -> None:
-    project, _ = _make_project(tmp_path)
-    src = Path(__file__).resolve().parents[1] / "src"
-    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONPATH": str(src)}
-    env.pop("PYTHONUTF8", None)
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pgci_preprocess",
-            "run",
-            "--project-root",
-            str(project),
-            "--min-genes-per-sequence",
-            "0",
-            "--min-genes-per-chromosome",
-            "0",
-        ],
-        env=env,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        capture_output=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
 
 
 def test_pipeline_quarantines_multiple_nuclear_taxa(tmp_path: Path) -> None:
@@ -328,7 +245,7 @@ def test_pipeline_quarantines_multiple_nuclear_taxa(tmp_path: Path) -> None:
 
     assert result["status"] == "FAIL"
     assert result["reason"] == "multiple_nuclear_taxa"
-    assert not (project / "wgdi_input" / "s1" / "s1.new.gff").exists()
+    assert not (project / "analysis_v2" / "s1" / "s1.new.gff").exists()
 
 
 def test_run_project_writes_summary_index_and_checksums(tmp_path: Path) -> None:
@@ -338,6 +255,7 @@ def test_run_project_writes_summary_index_and_checksums(tmp_path: Path) -> None:
         min_genes_per_sequence=0,
         target_gene_coverage=0.9,
         max_sequences=200,
+        write_reports=True,
     )
 
     results = run_project(project, show_ids={"1"}, options=options)
@@ -345,8 +263,9 @@ def test_run_project_writes_summary_index_and_checksums(tmp_path: Path) -> None:
     assert results[0]["status"] == "OK"
     assert (project / "resources" / "stage_preprocess_v2_summary.tsv").is_file()
     assert (project / "resources" / "wgdi_v2_index.tsv").is_file()
-    # no SHA-256 manifest is written any more
-    assert not (project / "resources" / "wgdi_v2_manifest_sha256.tsv").exists()
+    manifest = project / "resources" / "wgdi_v2_manifest_sha256.tsv"
+    assert manifest.is_file()
+    assert len(manifest.read_text(encoding="utf-8").splitlines()) > 1
 
 
 def test_partial_run_preserves_unselected_manifest_and_summary_rows(tmp_path: Path) -> None:
@@ -407,6 +326,7 @@ def test_partial_run_preserves_unselected_manifest_and_summary_rows(tmp_path: Pa
         min_genes_per_sequence=0,
         target_gene_coverage=0.9,
         max_sequences=200,
+        write_reports=True,
     )
     run_project(project, show_ids={"1"}, options=options)
 
@@ -448,7 +368,7 @@ def test_pipeline_options_default_to_no_overwrite(tmp_path: Path) -> None:
 
     first = process_species(species, options)
     assert first["status"] == "OK"
-    gff = project / "wgdi_input" / "s1" / "s1.new.gff"
+    gff = project / "analysis_v2" / "s1" / "s1.new.gff"
     before = gff.read_bytes()
 
     second = process_species(species, options)
@@ -464,8 +384,9 @@ def test_pipeline_options_default_to_no_overwrite(tmp_path: Path) -> None:
 
 def test_run_project_default_options_preserve_existing_output(tmp_path: Path) -> None:
     project, _ = _make_project(tmp_path)
-    assert run_project(project, show_ids={"1"})[0]["status"] == "OK"
-    assert run_project(project, show_ids={"1"})[0]["status"] == "SKIPPED"
+    options = PipelineOptions(project_root=project, min_genes_per_sequence=0)
+    assert run_project(project, show_ids={"1"}, options=options)[0]["status"] == "OK"
+    assert run_project(project, show_ids={"1"}, options=options)[0]["status"] == "SKIPPED"
 
 
 def test_organelle_only_annotation_has_a_distinct_failure_reason(tmp_path: Path) -> None:
@@ -507,5 +428,5 @@ def test_organelle_only_annotation_has_a_distinct_failure_reason(tmp_path: Path)
     assert result["status"] == "FAIL"
     assert result["reason"] == "organelle_only_annotation"
     assert result["detail"] == "transcripts=1"
-    assert not (project / "wgdi_input" / "s1").exists()
+    assert not (project / "analysis_v2" / "s1").exists()
 

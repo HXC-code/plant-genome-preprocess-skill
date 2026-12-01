@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 import importlib.util
-import json
 import os
 import shutil
 import subprocess
@@ -13,7 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pgci_preprocess.pipeline import discover_species
-from pgci_preprocess.project_paths import downloads_root, index_file
 from pgci_preprocess.species_names import SpeciesNamingError, load_species_names
 
 
@@ -157,33 +155,6 @@ def run_doctor(
             f"{sys.version.split()[0]} ({sys.executable})",
         )
     )
-    checks.append(
-        DoctorCheck(
-            "pip",
-            "PASS" if importlib.util.find_spec("pip") else "WARN",
-            "available" if importlib.util.find_spec("pip")
-            else "pip missing; install cannot run here (use another interpreter or offline source mode)",
-        )
-    )
-    from pgci_preprocess import envcheck
-    from pgci_preprocess.version import __version__
-
-    pins = envcheck.parse_requirements(root / "requirements-wgdi-validated.txt")
-    conflicts = envcheck.evaluate_conflicts(
-        envcheck.installed_packages(sys.executable), pins, __version__
-    )
-    blockers = [c for c in conflicts if c["level"] == "blocker"]
-    warns = [c for c in conflicts if c["level"] == "warn"]
-    if blockers:
-        detail = "; ".join(f"{c['item']}: {c['detail']}" for c in blockers)
-        status = "FAIL"
-    elif warns:
-        detail = "; ".join(f"{c['item']}: {c['detail']}" for c in warns)
-        status = "WARN"
-    else:
-        detail = "no conflicting installed packages detected"
-        status = "PASS"
-    checks.append(DoctorCheck("package-conflicts", status, detail))
     biopython = importlib.util.find_spec("Bio")
     if biopython:
         checks.append(DoctorCheck("biopython", "PASS", "available"))
@@ -205,55 +176,18 @@ def run_doctor(
 
     species_count = 0
     inventory_path = root / "resources" / "download_inventory.tsv"
-    downloads = downloads_root(root)
+    downloads = root / "data" / "downloads"
     if not root.is_dir():
         checks.append(DoctorCheck("project_root", "FAIL", str(root)))
     else:
         checks.append(DoctorCheck("project_root", "PASS", str(root)))
         checks.append(
             DoctorCheck(
-                "raw_data_directory",
+                "downloads_directory",
                 "PASS" if downloads.is_dir() else "FAIL",
                 str(downloads),
             )
         )
-        # A path map is what lets commands run without --project-root on a new
-        # machine; a stale one silently points at another project, so surface it.
-        config_path = index_file(root, "machine_paths.json")
-        if not config_path.is_file():
-            checks.append(
-                DoctorCheck(
-                    "machine_paths",
-                    "WARN",
-                    "metadata/machine_paths.json not found; run `python pipeline/discover.py` "
-                    "so commands can resolve this project without --project-root",
-                )
-            )
-        else:
-            try:
-                payload = json.loads(config_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                payload = {}
-            recorded = str(((payload.get("paths") or {}).get("data_root")) or "")
-            if not recorded:
-                checks.append(DoctorCheck("machine_paths", "WARN", f"no data_root in {config_path}"))
-            elif Path(recorded).resolve() != downloads.resolve():
-                checks.append(
-                    DoctorCheck(
-                        "machine_paths",
-                        "WARN",
-                        f"recorded data_root {recorded} differs from resolved {downloads}; "
-                        "re-run discover if the data moved",
-                    )
-                )
-            else:
-                checks.append(
-                    DoctorCheck(
-                        "machine_paths",
-                        "PASS",
-                        f"data_root={recorded} scanned_at={payload.get('generated_at', '?')}",
-                    )
-                )
         if not inventory_path.is_file():
             checks.append(DoctorCheck("inventory", "FAIL", f"missing: {inventory_path}"))
         else:

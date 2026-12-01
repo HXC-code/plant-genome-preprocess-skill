@@ -1,8 +1,8 @@
-# HXC 植物基因组预处理核心
+# NCBI 注释标准化与 WGDI 预处理
 
-本目录使用统一入口 `python -m pgci_preprocess`，将 GFF3/GTF/GBFF 注释与
-CDS/蛋白 FASTA 整理为带全局唯一 ID、可直接进入 BLAST/WGDI 的一基因一代表转录本数据；
-在 genome 和带 CDS 的 GFF 可用时，程序可从坐标自动提取缺失的 CDS 和蛋白序列。
+本目录使用统一入口 `python -m pgci_preprocess`，把 GFF3/GTF/GBFF 注释与
+CDS/蛋白 FASTA 转换为带全局唯一 ID、可直接进入 BLAST/WGDI 的一基因一代表转录本数据；
+缺少 CDS/蛋白但没有缺少 genome 与 GFF 时，可从 CDS 坐标自动提取。
 `scripts/` 下的四个旧入口保留为薄兼容包装器。
 
 ## 物种代号
@@ -20,26 +20,22 @@ python -m pgci_preprocess migrate-species-names --project-root .
 ```
 
 迁移命令先备份 metadata，再更新 inventory/registry/summary/index；既有生物结果不重算，
-`wgdi_input/<Abbr>/` 内使用 `Lcu.pep`、`Lcu.cds`、`Lcu.new.gff`、`Lcu.lens` 等缩写文件名。
+兼容目录会生成 `Lcu.pep`、`Lcu.cds`、`Lcu.new.gff`、`Lcu.lens` 等缩写文件名。
 
 原始下载目录不会被修改：
 
 ```text
-data/{show_id}_{Order}_{Family}({Species})/   # 原始下载，只读
+data/downloads/
 resources/download_inventory.tsv
 ```
 
-旧布局 `data/downloads/<物种目录>` 仍可读：`data/` 下有物种目录时以 `data/` 为准，
-否则回退 `data/downloads`；把物种目录上提一层即完成迁移，文件内容不需任何改动。
+## 新项目初始化与依赖预检（v3.2.0）
 
-## 新项目初始化与依赖预检
-
-预处理项目根保存 `data`（物种目录直接放这一层）、`resources` 和 `wgdi_input/<Abbr>/`
-四件套；分析执行根保存 `0check_data.sh` 至 `3run_wgdi.sh`，下游直接扫描 `wgdi_input/`。
-数据与执行参数分开管理，便于长期归档和复现。
+预处理项目根与分析执行根是两个不同目录：前者含 `data/downloads` 和 `resources`，后者含
+`0check_data.sh` 至 `6run_wgdi.sh` 以及 `<Abbr>/` 四件套兼容目录，不要混用。
 
 ```powershell
-# 自动创建嵌套项目根、data、resources 和两张标准 TSV 表头
+# 自动创建嵌套项目根、data/downloads、resources 和两张标准 TSV 表头
 python -m pgci_preprocess init-project --project-root <new-project>
 
 # 空项目结构预检；正式预处理预检不加 --allow-empty
@@ -62,7 +58,7 @@ python -m pgci_preprocess doctor --project-root <project> --workflow full `
 python -m venv .venv
 # 激活新环境后：预处理 + GBFF 支持
 python -m pip install -e ".[gbff]"
-# 完整 WGDI：使用父目录中本次真实 smoke 验证过的精确版本
+# 完整 WGDI：父目录附有本次真实 smoke 的精确版本，不是通用最低版本声明
 python -m pip install -r ..\requirements-wgdi-validated.txt
 ```
 
@@ -129,8 +125,9 @@ python scripts/validate_wgdi_dataset.py --expected-count 109 --no-compat-links
 可选参数：
 
 ```text
---min-genes-per-sequence 50   # 碎片组装中一个序列至少保留的基因数
---coverage 0.90               # 碎片组装兜底保留的基因覆盖率
+--min-genes-per-sequence 500  # 代表基因数严格大于 500 即保留（与长度条件为“或”）
+--min-length-bp-per-sequence 10000000  # 长度(bp)严格大于 10 Mb 即保留（与基因数条件为“或”）
+--coverage 0.90               # 保留率目标：决定 wgdi_ready 是否为 yes
 --max-sequences 200           # WGDI 分析集最大序列数
 --overwrite                   # 已存在输出时允许替换
 --gff-format auto             # auto/standard/transcript_only/simplified5/gene_span/gene_cds_direct
@@ -138,8 +135,6 @@ python scripts/validate_wgdi_dataset.py --expected-count 109 --no-compat-links
 --accession-policy strict     # strict/legacy
 --organelle-pattern <regex>   # 强制排除匹配的合成序列 ID（细胞器）
 --no-organelle-inference      # 关闭合成 region 的细胞器推断
---organelle-mt-min-genes 3    # 线粒体核心基因家族自动排除阈值
---min-genes-per-chromosome 100 # 丢弃基因数不足 N 的染色体（CLI 默认 100，0 关）
 ```
 
 无 genome、无显式 region 的简化注释，`run` 会对合成 region 做细胞器推断：
@@ -153,31 +148,11 @@ python scripts/validate_wgdi_dataset.py --expected-count 109 --no-compat-links
 （`wgdi_not_ready_low_coverage`）；仅做数据完整性归档时显式加
 `--allow-not-ready`（`0check_data.sh` 同名参数透传）。
 
-### 染色体清单与人工裁决（3.6.0）
+## 同源搜索与 WGDI 执行（可选下游层）
 
-`run` 生成 `<code>.chromosome_map.tsv`（wgdi_input），列出保留染色体数、
-每条基因数/长度/来源/是否 primary；QC 增 `chromosome_summary` 与顶层
-`n_wgdi_sequences`。`--min-genes-per-chromosome`（CLI 默认 100）在选择后丢弃
-基因数不足的染色体，排除原因 `below_min_genes_per_chromosome` 记入 chr_map。
-
-```powershell
-python -m pgci_preprocess chromosomes --project-root <root> --species <code>
-python -m pgci_preprocess adjudicate --project-root <root> --species <code> `
-  --confirmed-n <N> --decision accept --reviewer <name> --rationale <text>
-python -m pgci_preprocess adjudication-status --project-root <root> --species <code>
-python -m pgci_preprocess validate --project-root <root> --require-adjudication
-```
-
-裁决记录绑定 QC 版本 + SHA-256，重跑后旧签字失效（stale）。decision：
-accept / accept_with_note（confirmed_n 须等于程序染色体数）、adjust / reject（门禁拦截）。
-`validate --require-adjudication` 与下游 `HOMOLOGY_REQUIRE_ADJUDICATION=true`
-构成硬门禁；裸 CLI 默认关闭以便归档，Skill 调用默认开启。
-
-## 同源搜索与 WGDI 执行
-
-本章脚本构成可选下游层，用于在预处理完成后执行同源比对和 WGDI 分析。
-只进行数据标准化时，上一章的 `run` / `validate` / `check-names` 完成后即可交付四件套。
-需要继续执行同源比对和 WGDI 分析时，按下面的步骤运行。
+本章脚本不属于预处理核心，`pgci_preprocess run` 不会调用它们。只想把原始数据
+标准化为 WGDI 输入时，到上一章的 `run` / `validate` / `check-names` 即可结束。
+只有需要一并执行同源比对和 WGDI 分析时，才继续下面的步骤。
 
 预处理通过只代表“输入就绪”。实际执行在 `wgdi_pipeline` 根目录进行，四件套必须先放在
 `s<code>/` 中并成套使用：
@@ -187,33 +162,30 @@ export PATH="$PWD/bin:$PATH"  # 提供项目内 WGDI wrapper
 # 非本机路径时设置 DIAMOND、WGDI_PYTHON、WGDI_PERL_BIN，或把工具加入 PATH
 bash 0check_data.sh             # 可选：预处理项目根存在时执行完整预处理和验证
 bash run_homology.sh            # 默认 DIAMOND, very-sensitive + 1e-5
-bash 2gen_wgdi_conf.sh all      # 扁平比较目录 + 相对路径配置（零复制）
-bash 3run_wgdi.sh               # 验收：默认 2 个核心结果（点图+共线性）；WGDI_KS=true 时 8 个
+bash 2run_pre_wgdi.sh
+bash 3blast_to_wgdi.sh          # 复制比对结果，保留 Auto_pep 原始文件
+python tools/generate_wgdi_configs.py --mode all
+bash 6run_wgdi.sh               # 检查每个比较的 8 个关键结果
 ```
 
 `run_homology.sh` 按 QC/index 的 `wgdi_ready` 跳过 `ready=no` 和没有可读准备度
-记录的物种（写入 `metadata/skipped_species.txt`），并把 `bin/`、`code/`、
-`resources/`、`metadata/` 等基础设施目录排除在物种扫描之外；确需复核未就绪
-物种时设 `HOMOLOGY_ALLOW_NOT_READY=true`。DIAMOND 结果、数据库与设置统一写入
-`wgdi_input/blast/`。`species_map.tsv` 解析出的四件套与 BLAST 位置写成项目相对
-路径（`wgdi_input/...`），配置集中在 `wgdi_input/config/`，结果集中在
-`wgdi_output/results/`，项目整体搬移或换机无需重新生成配置。
+记录的物种（写入 `skipped_species.txt`），并把 `bin/`、`code/`、`resources/` 等
+基础设施目录排除在物种扫描之外；确需复核未就绪物种时设
+`HOMOLOGY_ALLOW_NOT_READY=true`。生成的 `run.sh` 使用 Bash 安全的 POSIX 路径
+（Windows `D:\...` → `/d/...`）。
 
-`1run_diamond.sh`、`1run_blast.sh` 是兼容入口；新脚本只需要维护共享实现。
+`1run_diamond.sh`、`1run_blast.sh`、`4run_wgdi_different.sh` 和
+`5run_wgdi_same.sh` 是兼容入口；新脚本只需要维护共享实现。
 
-WGDI 的串联重复过滤由 `tandem=false` 控制，本项目默认开启。上游 `-r <config>` 用于
-保留率分析；项目 wrapper 使用末尾单独 `-r` 或 `--remove-tandem` 控制串联重复过滤。
-恢复串联重复时设置 `WGDI_TANDEM=true` 重新生成配置。
-
-**Ks 分支默认关闭**（SOP 第 4 步可选分支）：默认只运行 dotplot + collinearity，
-产出 `.png` 与 `.icl`。设置 `WGDI_KS=true` 后追加 ks/blockinfo/correspondence/
-blockks/kspeaks/peaksfit 六个阶段（配置生成、`3run_wgdi.sh` 验收、Windows 总控
-`-WithKs` 均读同一开关）。原因：上游 blockinfo/correspondence 依赖 Ks 值，
-缺 Ks 时 correspondence 会过滤掉全部区块。
+WGDI 的串联重复过滤由 `tandem=false` 控制，本项目默认开启。上游 `-r <config>` 原语义是
+保留率分析，不能改作串联重复开关；项目 wrapper 因此扩展了末尾单独 `-r` 或
+`--remove-tandem` 的运行标志。手工恢复串联重复时设置 `WGDI_TANDEM=true`
+重新生成配置。
 
 DIAMOND 可用 `DIAMOND_EVALUE`、`DIAMOND_SENSITIVITY`、`DIAMOND_THREADS`、
-`DIAMOND_MAX_TARGETS` 配置；本次参数写入 `wgdi_input/blast/diamond_run_settings.tsv`。`1e-5` 是同源
-搜索阈值，由下游脚本配置。`very-sensitive` 是速度—灵敏度折中；`ultra-sensitive` 提供更高灵敏度并增加运行时间，可按数据集和验证结果选用。
+`DIAMOND_MAX_TARGETS` 配置；本次参数写入 `Auto_pep/diamond_run_settings.tsv`。`1e-5` 是同源
+搜索阈值，不属于 GFF/FASTA 格式转换，也不会硬编码进预处理。`very-sensitive` 是速度—灵敏度
+折中；`ultra-sensitive` 更慢，是否使用应按数据集和验证结果决定。
 
 Windows 总控默认选择 DIAMOND，不需要指定历史 `bioinfo_win` 环境：
 
@@ -221,7 +193,6 @@ Windows 总控默认选择 DIAMOND，不需要指定历史 `bioinfo_win` 环境�
 powershell -ExecutionPolicy Bypass -File .\run_all_pipeline.ps1 `
   -HomologyEngine diamond -DiamondSensitivity very-sensitive -HomologyEvalue 1e-5
 # 改用 BLAST：-HomologyEngine blast
-# 启用可选 Ks 分支：-WithKs
 # 非默认安装位置：-DiamondPath <path> 或 -BlastpPath <path> -MakeBlastDbPath <path>
 ```
 
@@ -313,8 +284,8 @@ python -m pgci_preprocess convert-annotation `
 | 输入内容 | 输出 | 进入 BLAST/WGDI 的方式 |
 | --- | --- | --- |
 | GTF | `<prefix>.gff3.gz` | `prepare/batch` 自动转换并注册；若 CDS/PEP 缺失且 genome 可用，会继续自动提取 |
-| GenBank/GBFF | `<prefix>.gff3.gz`、`.cds.fa.gz`、`.pep.fa.gz`，默认另有 `.genome.fa.gz` | 四者作为同一派生 bundle 交给 `run`；导出内容覆盖编码分析所需结构 |
-| 功能注释表 | `<prefix>.functional.tsv.gz` | 规范化功能元数据；WGDI 坐标分析使用 GFF/CDS/PEP |
+| GenBank/GBFF | `<prefix>.gff3.gz`、`.cds.fa.gz`、`.pep.fa.gz`，默认另有 `.genome.fa.gz` | 四者作为同一派生 bundle 交给 `run`；只导出编码相关结构，不是无损 GenBank 全特征导出 |
+| 功能注释表 | `<prefix>.functional.tsv.gz` | 仅作功能元数据，不能替代 GFF/CDS/PEP，也不能当作 WGDI 坐标文件 |
 
 GBFF 解析使用惰性加载的 Biopython（>=1.83），只在使用 GBFF 转换时需要：
 
@@ -324,22 +295,23 @@ python -m pip install "biopython>=1.83"
 
 GBFF 的 CDS/PEP 以 `protein_id` 为键，并在写出后强制回读检查 GFF/CDS/PEP 的 ID 集合一致。
 NCBI Gnomon 多 isoform 会先按显式 transcript、坐标结构和 `isoform Xn`/`transcript variant Xn`
-消歧；需要时从 CDS 合成 transcript，并在报告中写入警告和对应关系。
+消歧；仍不能唯一对应时从 CDS 合成 transcript 并写入警告，不伪造 protein–transcript 关系。
 重复 protein_id 或显式 transcript 对应多个 protein 会失败关闭。`--max-records N` 仅用于
-GBFF 冒烟测试，manifest 会写成 `complete=false`，便于区分测试子集和完整数据。
+GBFF 冒烟测试，manifest 会写成 `complete=false`，不能作为完整发布数据。
 转换时会用 `transl_table` 重新翻译提取的 CDS，并与 `translation` qualifier 强制比对；
 不一致直接拒绝。GFF 中的 `transl_table` 也会进入 run 的翻译 QC 和 `gene_map.tsv`。
 
-功能表的实测格式为无表头、tab 分隔的七列混合功能注释（GO、NR、SP、TR）。输出保留所有来源并分别计数；描述中的换行会转为可读的 `\\n` 转义文本。
-CSV/TSV/JSONL 转换依据明确 schema 执行。
+功能表实际是无表头、tab 分隔的七列混合功能注释（本项目实测含 GO、NR、SP、TR），不是
+普通逗号 CSV。输出保留所有来源并分别计数；描述中的换行会转为可读的 `\\n` 转义文本。
+其他没有明确 schema 的 CSV/TSV/JSONL 不会被猜测性转换。
 
 ## 核心规则
 
 1. GFF3 中的 gene、mRNA、CDS 和 protein_id 建立映射。
-2. 一个基因只选一个代表转录本（SOP 强制规则）：
-   - 第一优先级：CDS 序列最长；
-   - CDS 等长时按稳定转录本 ID 字典序升序取第一条；
-   - 不以蛋白长度或序列出现顺序作为依据，保证可复现。
+2. 一个基因只选一个代表转录本：
+   - 先选蛋白最长；
+   - 蛋白等长时选 CDS 最长；
+   - 仍相同时按转录本 ID 排序。
 3. 只接受 CDS 与 PEP 能实际翻译对齐的候选。
 4. 拒绝以下数据：
    - CDS 长度不是 3 的倍数；
@@ -356,24 +328,24 @@ CSV/TSV/JSONL 转换依据明确 schema 执行。
 ## 输出
 
 ```text
-wgdi_input/{code}/
+clean_v2/{code}/
+├── {code}.gene_map.tsv
+├── {code}.chr_map.tsv
+└── {code}.rejected.tsv
+
+analysis_v2/{code}/
 ├── {code}.cds                 # WGDI 筛选集 CDS
 ├── {code}.pep                 # WGDI 筛选集蛋白
 ├── {code}.new.gff             # WGDI 七列位置文件
 ├── {code}.lens                # WGDI 染色体长度/基因数
-├── {code}.all.cds.fa          # 全部合格代表基因（仅 run --keep-all 时生成）
-├── {code}.all.pep.fa          # 同上
-├── {code}.all.gff             # 同上
-├── {code}.all.lens            # 同上
-├── {code}.gene_map.tsv        # 新旧 ID 对照
-├── {code}.chr_map.tsv         # 逐序列取舍判决
-├── {code}.chromosome_map.tsv  # 保留染色体清单
-├── {code}.removed_list.tsv    # 剔除序列与原因
+├── {code}.all.cds.fa          # 全部合格代表基因
+├── {code}.all.pep.fa
+├── {code}.all.gff
+├── {code}.all.lens
 ├── {code}.qc.json
-└── {code}.qc_record.md
+├── {code}.gene_map.tsv
+└── {code}.chr_map.tsv
 ```
-
-单层布局：不再写 `clean_v2`；旧项目的 `clean_v2` 仍可读，重跑后可整目录删除。
 
 `{code}.new.gff` 为七列：
 
@@ -389,27 +361,28 @@ WGDI 使用前六列，第七列用于回溯 NCBI 原始基因名。
 resources/stage_preprocess_v2_summary.tsv
 resources/wgdi_v2_index.tsv
 resources/species_registry_v2.tsv
+resources/wgdi_v2_manifest_sha256.tsv
 ```
-
-不再写 `wgdi_v2_manifest_sha256.tsv`：项目级逐文件哈希清单已取消，输入溯源仍保留在
-每物种 `*.qc.json` 的 `inputs` 字段里。
 
 ## 项目目录
 
 ```text
-<project>/
-├── DATA/ or data/       # 原始数据（只读）
-├── plant-wgdi-preprocess/  # skill 本体
-├── README.md            # 目录说明
-├── metadata/            # 清单、路径地图、物种映射、校验报告（resources/ 为兼容联接）
-├── wgdi_input/          # WGDI 全部输入
-│   ├── <Abbr>/          #   四件套 + 追溯文件
-│   ├── blast/           #   DIAMOND 结果、数据库、设置与日志
-│   └── config/          #   扁平的 <pair>.conf
-└── wgdi_output/         # WGDI 全部结果
-    ├── results/         #   .png 点图 + .icl 共线性块（+ Ks 产物）
-    ├── logs/            #   每组运行日志
-    └── state/           #   阶段断点标记 + Ks 中间文件
+plant-genome-resources/
+├── data/downloads/      # 原始下载，只读
+├── resources/           # manifest、QC、哈希
+├── clean_v2/            # 映射和拒绝原因
+├── analysis_v2/         # WGDI 四件套
+├── results/
+│   ├── blast/
+│   ├── wgdi/
+│   ├── synteny/
+│   ├── tree/
+│   └── wgd/
+├── logs/
+├── runs/
+├── scripts/
+├── src/
+└── tests/
 ```
 
 目录决策见 `docs/adr/0001-data-layout-and-validation-contract.md`。
@@ -452,5 +425,5 @@ WGDI 配置中的 CDS、PEP、GFF 和 lens 应使用同一套筛选集：
 - **Windows 长路径守卫**：`run` 遇到物种目录/输入/输出路径超过 250 字符时返回 `FAIL path_too_long_for_windows`（detail 给出整改建议），不再抛出裸 `FileNotFoundError`。
 - **GFF 结构错误语义**：`GffFormatError` 统一转为 `FAIL gff_format_error`（不再以 `ERROR` 跳过统计）；原始 GTF/GBFF 直接进 run 则返回 `FAIL conversion_required` 并附可执行 `convert-annotation` 命令。
 - **Biopython**：仅 GBFF 转换需要 `biopython>=1.83`；`doctor` 会扫描当前解释器、PATH 上的 `python/python3/py` 以及 `PGCI_PYTHON_CANDIDATES`（`;` 分隔）并列出可用的解释器版本。
-- **脚本行尾**：`0check_data.sh` 至 `3run_wgdi.sh` 已统一为 LF（备份在 `99_ARCHIVE\shell_lineendings_20261120`），Git Bash 与 WSL/Linux 下 `bash -n` 均通过。
+- **脚本行尾**：`0check_data.sh` 至 `6run_wgdi.sh` 已统一为 LF（备份在 `99_ARCHIVE\shell_lineendings_20261120`），Git Bash 与 WSL/Linux 下 `bash -n` 均通过。
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the self-contained pgci_preprocess + 0-3 WGDI workflow source release.
+"""Build the self-contained pgci_preprocess + 0-6 WGDI workflow source release.
 
 Source layout (this repository):
 
@@ -9,7 +9,7 @@ Source layout (this repository):
 Release layout (what the other person receives):
 
     wgdi_pipeline/
-        README.md, LICENSE, QUICKSTART.md, VALIDATION.md, *.sh, *.ps1,
+        README.md, LICENSE, QUICKSTART.md, *.sh, *.ps1,
         requirements*.txt, bin/
         code/
             src/pgci_preprocess/...
@@ -38,8 +38,6 @@ TOP_LEVEL_FILES = (
     ".gitignore",
     "README.md",
     "QUICKSTART.md",
-    "VALIDATION.md",
-    "CHANGELOG.md",
     "CONTRIBUTING.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
@@ -48,13 +46,14 @@ TOP_LEVEL_FILES = (
     "bootstrap_wgdi.ps1",
     "bootstrap_wgdi.sh",
     "requirements-wgdi-validated.txt",
-    "discover.py",
     "0check_data.sh",
-    "_pgci_env.sh",
     "1run_blast.sh",
     "1run_diamond.sh",
-    "2gen_wgdi_conf.sh",
-    "3run_wgdi.sh",
+    "2run_pre_wgdi.sh",
+    "3blast_to_wgdi.sh",
+    "4run_wgdi_different.sh",
+    "5run_wgdi_same.sh",
+    "6run_wgdi.sh",
     "bin/wgdi",
     "bin/wgdi_entry.py",
 )
@@ -73,7 +72,7 @@ CODE_GLOBS = (
     "tools/*.sh",
     "docs/**/*.md",
 )
-PIPELINE_GLOBS = ("validation/*.json",)
+PIPELINE_GLOBS: tuple[str, ...] = ()
 
 # bash on Linux/WSL rejects CRLF shell scripts. Windows checkouts (autocrlf)
 # and Windows-built archives must therefore never carry CRLF into a release.
@@ -153,12 +152,12 @@ def main() -> int:
         "version": VERSION,
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "scope": (
-            "Canonical preprocessing source, tests, 0-3 execution scripts, wrappers, "
+            "Canonical preprocessing source, tests, 0-6 execution scripts, wrappers, "
             "release checks and installation guides; no raw data or generated results."
         ),
         "file_count": len(entries),
         "entry_layout": "wgdi_pipeline/code/<source tree>; launchers at wgdi_pipeline/<name>",
-        "release_gate": "VALIDATION.md",
+        "release_gate": "in-memory four-piece validation; no report files",
     }
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for (arc, data, mode), (path, _arc) in zip(payloads, entries, strict=True):

@@ -42,14 +42,18 @@ def _run_cli(project: Path, *extra: str, module: bool = True) -> subprocess.Comp
 
 
 def _qc(project: Path, code: str) -> dict[str, object]:
-    return json.loads((project / "wgdi_input" / code / f"{code}.qc.json").read_text(encoding="utf-8"))
+    return json.loads((project / "analysis_v2" / code / f"{code}.qc.json").read_text(encoding="utf-8"))
 
 
 def test_run_multiformat_project(tmp_path: Path) -> None:
     project = build_multiformat_project(tmp_path)["project"]
     results = run_project(
         project,
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            write_reports=True,
+        ),
     )
     by_code = {str(result["code"]): result for result in results}
     assert set(by_code) == {"s1", "s2", "s3", "s4"}
@@ -69,7 +73,7 @@ def test_run_multiformat_project(tmp_path: Path) -> None:
     assert qc2["n_regions"] == 1
     # Authoritative genome length (2000) supersedes the synthetic max-end (308).
     assert qc2["region_backfill"]["genome"] == ["1"]
-    assert (project / "wgdi_input" / "s2" / "s2.lens").read_text(encoding="utf-8").splitlines() == ["1\t2000\t2"]
+    assert (project / "analysis_v2" / "s2" / "s2.lens").read_text(encoding="utf-8").splitlines() == ["1\t2000\t2"]
 
     assert by_code["s3"]["n_representative_genes"] == 3
     assert by_code["s3"]["n_wgdi_sequences"] == 2
@@ -123,7 +127,11 @@ def test_normalize_gff_expands_transcript_only(tmp_path: Path) -> None:
     run = run_project(
         project,
         show_ids={"2"},
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            write_reports=True,
+        ),
     )
     assert run[0]["status"] == "OK"
     assert run[0]["n_representative_genes"] == 2
@@ -140,20 +148,32 @@ def test_cli_and_legacy_wrapper_are_equivalent(tmp_path: Path) -> None:
 
     direct_results = run_project(
         direct,
-        options=PipelineOptions(project_root=direct, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=direct,
+            min_genes_per_sequence=0,
+            write_reports=True,
+        ),
     )
     assert all(result["status"] == "OK" for result in direct_results)
 
-    cli_result = _run_cli(cli, "--min-genes-per-sequence", "1", "--min-genes-per-chromosome", "0", "--sequence-mode", "adaptive")
+    cli_result = _run_cli(
+        cli, "--min-genes-per-sequence", "0", "--write-reports"
+    )
     assert cli_result.returncode == 0, cli_result.stderr
-    wrapper_result = _run_cli(wrapper, "--min-genes-per-sequence", "1", "--min-genes-per-chromosome", "0", "--sequence-mode", "adaptive", module=False)
+    wrapper_result = _run_cli(
+        wrapper,
+        "--min-genes-per-sequence",
+        "0",
+        "--write-reports",
+        module=False,
+    )
     assert wrapper_result.returncode == 0, wrapper_result.stderr
 
     for code in ("s1", "s2", "s3", "s4"):
         for suffix in (".new.gff", ".lens", ".cds", ".pep"):
-            left = (direct / "wgdi_input" / code / f"{code}{suffix}").read_bytes()
-            middle = (cli / "wgdi_input" / code / f"{code}{suffix}").read_bytes()
-            right = (wrapper / "wgdi_input" / code / f"{code}{suffix}").read_bytes()
+            left = (direct / "analysis_v2" / code / f"{code}{suffix}").read_bytes()
+            middle = (cli / "analysis_v2" / code / f"{code}{suffix}").read_bytes()
+            right = (wrapper / "analysis_v2" / code / f"{code}{suffix}").read_bytes()
             assert left == middle == right, (code, suffix)
         left_qc = _qc(direct, code)
         middle_qc = _qc(cli, code)
@@ -179,39 +199,6 @@ def test_cli_and_legacy_wrapper_are_equivalent(tmp_path: Path) -> None:
     assert [row["code"] for row in read_tsv(direct / "resources" / "wgdi_v2_index.tsv")] == [
         row["code"] for row in read_tsv(cli / "resources" / "wgdi_v2_index.tsv")
     ] == [row["code"] for row in read_tsv(wrapper / "resources" / "wgdi_v2_index.tsv")]
-
-
-def test_cli_default_chromosomes_mode_fails_closed_without_chromosome_evidence(
-    tmp_path: Path,
-) -> None:
-    """SOP default: only chromosome-mounted sequences are eligible.
-
-    s1 carries a `chromosome=1` region row and passes; s2/s3/s4 have bare
-    numeric seqids with no chromosome evidence, so they must fail closed with
-    an explicit reason instead of silently substituting scaffolds. The
-    adaptive escape hatch restores the legacy behavior on the same project.
-    """
-    project = build_multiformat_project(tmp_path)["project"]
-    strict = _run_cli(
-        project,
-        "--min-genes-per-sequence", "1",
-        "--min-genes-per-chromosome", "0",
-    )
-    assert strict.returncode == 1
-    assert "no_chromosome_sequences" in strict.stdout + strict.stderr
-    assert (project / "wgdi_input" / "s1" / "s1.pep").is_file()
-    for code in ("s2", "s3", "s4"):
-        assert not (project / "wgdi_input" / code / f"{code}.pep").exists()
-
-    adaptive = _run_cli(
-        project,
-        "--min-genes-per-sequence", "1",
-        "--min-genes-per-chromosome", "0",
-        "--sequence-mode", "adaptive",
-    )
-    assert adaptive.returncode == 0, adaptive.stderr
-    for code in ("s2", "s3", "s4"):
-        assert (project / "wgdi_input" / code / f"{code}.pep").is_file()
 
 
 def _write(path: Path, text: str) -> None:
@@ -303,12 +290,17 @@ def test_synthetic_regions_yield_to_authoritative_genome_lengths(tmp_path: Path)
         writer.writerows(rows)
 
     results = run_project(
-        project, options=PipelineOptions(project_root=project, min_genes_per_sequence=1)
+        project,
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            write_reports=True,
+        ),
     )
     assert all(r["status"] == "OK" for r in results), results
 
     def lens(code: str) -> list[str]:
-        return (project / "wgdi_input" / code / f"{code}.lens").read_text(encoding="utf-8").splitlines()
+        return (project / "analysis_v2" / code / f"{code}.lens").read_text(encoding="utf-8").splitlines()
 
     assert lens("s1") == ["1\t2000\t2"]
     assert _qc(project, "s1")["region_backfill"]["genome"] == ["1"]

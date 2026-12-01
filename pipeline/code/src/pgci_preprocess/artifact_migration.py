@@ -11,7 +11,7 @@ This module performs the complete migration:
    (byte-level streaming rewrite; the numeric suffix is preserved);
 4. verify file names and that no legacy token survives;
 5. publish the staging directory under ``<layer>/<code>``;
-6. refresh the index and compatibility links;
+6. refresh the index, SHA-256 manifest and compatibility links;
 7. optionally move the stale ``<workspace>/s<show_id>`` copies to quarantine.
 """
 
@@ -36,10 +36,10 @@ from pgci_preprocess.artifact_naming import (
     legacy_gene_id_regex,
     legacy_prefix,
 )
-from pgci_preprocess.project_paths import output_dirname, output_root
 from pgci_preprocess.reports import (
     read_tsv,
     read_tsv_with_fields,
+    rebuild_manifest,
     write_tsv,
 )
 from pgci_preprocess.species_names import (
@@ -53,15 +53,7 @@ from pgci_preprocess.validate import (
     sync_compat_links,
 )
 
-LEGACY_LAYERS = ("clean_v2", "analysis_v2")
-
-
-def _layers(canonical_root: Path) -> tuple[str, ...]:
-    """Every directory that may hold a bundle, active container last."""
-
-    return tuple(
-        dict.fromkeys((*LEGACY_LAYERS, output_dirname(canonical_root)))
-    )
+LAYERS = ("clean_v2", "analysis_v2")
 TEXT_SUFFIXES = (
     ".gff",
     ".cds",
@@ -451,7 +443,7 @@ def _migrate_index(
 
 def _migrated_codes_from_layers(canonical_root: Path) -> dict[str, str]:
     codes: dict[str, str] = {}
-    for layer in _layers(canonical_root):
+    for layer in LAYERS:
         root = canonical_root / layer
         if not root.is_dir():
             continue
@@ -493,7 +485,7 @@ def _prune_legacy_compat(
     candidates: list[tuple[Path, Path]] = []
     for show_id, code in code_by_show_id.items():
         legacy_dir = workspace / legacy_prefix(show_id)
-        canonical_dir = output_root(canonical_root) / code
+        canonical_dir = canonical_root / "analysis_v2" / code
         if not legacy_dir.is_dir() or not canonical_dir.is_dir():
             continue
         identical = True
@@ -547,29 +539,24 @@ def migrate_artifacts(
 
     items: list[SpeciesMigration] = []
     migrated: dict[str, str] = {}
-    layers = _layers(canonical_root)
     for show_id in selected:
         code = names.code_for(show_id)
         item = SpeciesMigration(show_id=show_id, code=code, status="MIGRATED")
         has_legacy = any(
             (canonical_root / layer / legacy_prefix(show_id)).is_dir()
-            for layer in layers
+            for layer in LAYERS
         )
-        canonical_complete = (
-            canonical_root / output_dirname(canonical_root) / code
-        ).is_dir()
+        canonical_complete = all(
+            (canonical_root / layer / code).is_dir() for layer in LAYERS
+        )
         if not has_legacy and not canonical_complete:
             continue
         if not has_legacy and canonical_complete:
             problems: list[str] = []
-            for layer in layers:
-                required = (
-                    CLEAN_REQUIRED_SUFFIXES
-                    if layer == "clean_v2"
-                    else ANALYSIS_REQUIRED_SUFFIXES
-                )
-                if not (canonical_root / layer / code).is_dir():
-                    continue
+            for layer, required in (
+                ("clean_v2", CLEAN_REQUIRED_SUFFIXES),
+                ("analysis_v2", ANALYSIS_REQUIRED_SUFFIXES),
+            ):
                 problems.extend(
                     f"{layer}:{problem}"
                     for problem in bundle_name_problems(
@@ -592,20 +579,24 @@ def migrate_artifacts(
             migrated[show_id] = code
             continue
         try:
-            for layer in layers:
-                _migrate_layer(
-                    canonical_root,
-                    layer,
-                    show_id,
-                    code,
-                    dry_run=dry_run,
-                    item=item,
-                    required=(
-                        CLEAN_REQUIRED_SUFFIXES
-                        if layer == "clean_v2"
-                        else ANALYSIS_REQUIRED_SUFFIXES
-                    ),
-                )
+            _migrate_layer(
+                canonical_root,
+                "clean_v2",
+                show_id,
+                code,
+                dry_run=dry_run,
+                item=item,
+                required=CLEAN_REQUIRED_SUFFIXES,
+            )
+            _migrate_layer(
+                canonical_root,
+                "analysis_v2",
+                show_id,
+                code,
+                dry_run=dry_run,
+                item=item,
+                required=ANALYSIS_REQUIRED_SUFFIXES,
+            )
         except (NamingViolation, OSError) as exc:
             item.status = "FAIL"
             item.problems.append(str(exc))
@@ -620,6 +611,11 @@ def migrate_artifacts(
     pruned = 0
     if not dry_run:
         index_changed = _migrate_index(canonical_root, migrated, legacy_codes)
+        if migrated:
+            rebuild_manifest(
+                canonical_root,
+                codes=sorted({code for code in migrated.values()}),
+            )
         if refresh_links:
             links = sync_compat_links(canonical_root, workspace)
     if prune_legacy_dirs and migrated and not dry_run:

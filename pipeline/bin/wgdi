@@ -3,13 +3,8 @@
 #
 # Python resolution order:
 #   1. $WGDI_PYTHON (explicit interpreter, e.g. a conda env or venv)
-#   2. the currently activated conda environment
-#   3. project-local venvs, then Windows-compatible fallbacks
-#   4. python3 / python on PATH, accepted only when it can import wgdi
-#
-# A new machine must be discovered here (or the user must set WGDI_PYTHON);
-# this launcher deliberately does not scan another user's home or arbitrary
-# Linux installations.
+#   2. ./.wgdi-env/Scripts/python.exe (Windows venv) or ./.wgdi-env/bin/python
+#   3. python3 / python on PATH, accepted only when it can import wgdi
 #
 # Perl is only required by PAML yn00 (-ks).  $WGDI_PERL_BIN (or the folder that
 # contains perl.exe) is prepended to PATH when set; otherwise perl is used from
@@ -20,23 +15,18 @@ export PYTHONIOENCODING=utf-8
 
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
+# lab-task 本机适配：优先使用仓库内 vendor/wgdi（0.75 兼容副本），
+# 与仓库发布版不同，这里保留以保证既有 110 个物种的运行环境不变。
+if [ -d "$project_root/vendor" ]; then
+    export PYTHONPATH="$project_root/vendor${PYTHONPATH:+:$PYTHONPATH}"
+fi
+
 normalize_shell_path() {
     local value="$1"
     if [[ "$value" =~ ^([A-Za-z]):[\\/](.*)$ ]]; then
         local drive="${BASH_REMATCH[1],,}"
         local remainder="${BASH_REMATCH[2]//\\//}"
         printf '/%s/%s\n' "$drive" "$remainder"
-    else
-        printf '%s\n' "$value"
-    fi
-}
-
-to_native_path() {
-    local value="$1"
-    if command -v cygpath >/dev/null 2>&1; then
-        cygpath -w "$value"
-    elif command -v wslpath >/dev/null 2>&1 && grep -qi microsoft /proc/version 2>/dev/null; then
-        wslpath -w "$value"
     else
         printf '%s\n' "$value"
     fi
@@ -60,12 +50,10 @@ can_import_wgdi() {
 wgdi_python="${WGDI_PYTHON:-}"
 if [[ -z "$wgdi_python" ]]; then
     for candidate in \
-        "${CONDA_PREFIX:-}/bin/python" \
-        "$project_root/.venv/bin/python" \
+        "$project_root/.wgdi-env/Scripts/python.exe" \
         "$project_root/.wgdi-env/bin/python" \
         "$project_root/.venv/Scripts/python.exe" \
-        "$project_root/.wgdi-env/Scripts/python.exe" \
-        "$project_root/.wgdi-env/python.exe"; do
+        "$project_root/.venv/bin/python"; do
         if [[ -f "$candidate" ]] && can_import_wgdi "$candidate"; then
             wgdi_python="$candidate"
             break
@@ -73,7 +61,11 @@ if [[ -z "$wgdi_python" ]]; then
     done
 fi
 if [[ -z "$wgdi_python" && -f "$project_root/.wgdi_python" ]]; then
-    wgdi_python="$(head -n 1 "$project_root/.wgdi_python" | tr -d '\r')"
+    wgdi_python="$(
+        sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+            "$project_root/.wgdi_python" |
+        awk 'NF && $0 !~ /^#/ { print; exit }'
+    )"
     if [[ ! -f "$wgdi_python" ]] && ! command -v "$wgdi_python" >/dev/null 2>&1; then
         echo "错误：.wgdi_python 指向的 Python 不存在：$wgdi_python" >&2
         exit 1
@@ -118,8 +110,4 @@ export LANG=C
 
 # 通过 wgdi_entry.py 启动：在进程内注入 matplotlib 兼容补丁(cm.get_cmap)，
 # 兼容 matplotlib 3.11（wgdi 0.75 的 block_ks.py 用了已移除的 cm.get_cmap）。
-entry_path="$project_root/bin/wgdi_entry.py"
-case "$wgdi_python" in
-    *.exe|*.EXE|/mnt/*.exe|/mnt/*.EXE) entry_path="$(to_native_path "$entry_path")" ;;
-esac
-exec "$wgdi_python" -u "$entry_path" "$@"
+exec "$wgdi_python" -u "$project_root/bin/wgdi_entry.py" "$@"

@@ -1,14 +1,53 @@
+# Raw and generated genomics data
+/s[0-9]*/
+plant-genome-resources/data/
+plant-genome-resources/clean/
+plant-genome-resources/clean_v2/
+plant-genome-resources/analysis/
+plant-genome-resources/analysis_v2/
+plant-genome-resources/logs/
+plant-genome-resources/runs/
+plant-genome-resources/results/
+*.bed
+*.cds
+*.fa
+*.faa
+*.fna
+*.gff
+*.gff3
+*.gz
+*.lens
+*.pep
+
+# Generated reports and archives
+data-validation-report.tsv
+plant-genome-resources/resources/species_registry.tsv
+plant-genome-resources/resources/species_registry_v2.tsv
+plant-genome-resources/resources/stage_preprocess_v2_summary.tsv
+plant-genome-resources/resources/stage3_analysis_manifest_sha256.tsv
+plant-genome-resources/resources/stage3_preprocess_summary.tsv
+plant-genome-resources/resources/wgdi_file_index.tsv
+plant-genome-resources/resources/wgdi_v2_index.tsv
+plant-genome-resources/resources/wgdi_v2_manifest_sha256.tsv
+*.zip
+*.sha256
+
+# Python
 __pycache__/
 *.py[cod]
-*.egg-info/
-.pytest_cache/
 .mypy_cache/
+.pytest_cache/
 .ruff_cache/
 .venv/
-.wgdi-env/
-.wgdi_python
-external/
-dist/
-smoke_*/
-_pipeline_logs/
-_pipeline_state/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+

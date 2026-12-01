@@ -1,0 +1,2 @@
+plant-genome-resources：物种代码含有不安全字符：*
+skill-packages：物种代码含有不安全字符：*

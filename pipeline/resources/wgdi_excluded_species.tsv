@@ -1,0 +1,6 @@
+show_id	code	species	reason
+2716	Lmi	Lemna minor	unusable_fragmented_assembly; only about 12% of genes retained in WGDI set
+2989	Mlu	Medicago lupulina	unusable_organelle_only; no nuclear genome available
+3012	Mof	Melilotus officinalis	unusable_organelle_only; no nuclear genome available
+3067	Mpu	Mimosa pudica	unusable_organelle_only; no nuclear genome available
+5692	Tfl	Typhonium flagelliforme	unusable_organelle_only; no nuclear genome available

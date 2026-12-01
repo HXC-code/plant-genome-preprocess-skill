@@ -14,10 +14,6 @@ from pgci_preprocess.audit import audit_project, render_text
 from pgci_preprocess.batch import run_batch
 from pgci_preprocess.batch_prepare import BatchPreparationError, prepare_batch
 from pgci_preprocess.gff_standardize import GffStandardizationError, normalize_gff_species
-from pgci_preprocess.layout_migration import (
-    migrate_layout,
-    render_text as render_layout,
-)
 from pgci_preprocess.legacy_convert import (
     LegacyConversionError,
     default_downloads_root,
@@ -28,22 +24,14 @@ from pgci_preprocess.naming_audit import audit_naming
 from pgci_preprocess.naming_audit import render_text as render_naming
 from pgci_preprocess.project_init import ProjectInitError, init_project
 from pgci_preprocess.pipeline import PipelineOptions, run_project
-from pgci_preprocess.project_paths import (
-    OUTPUT_DIRNAME,
-    index_file,
-    is_legacy_output,
-    output_dirname,
-    output_root,
-)
 from pgci_preprocess.organelle import MT_MIN_CORE_GENES
-from pgci_preprocess.prune import prune_project
 from pgci_preprocess.readiness import read_readiness_map
-from pgci_preprocess.adjudication import (
-    DECISIONS,
-    gate_status,
-    write_adjudication,
-)
 from pgci_preprocess.wgdi_integrity import check_comparison_outputs
+from pgci_preprocess.source_manifest import (
+    SourceManifestError,
+    build_source_manifest,
+    verify_source_manifest,
+)
 from pgci_preprocess.species_names_migration import migrate_species_names
 from pgci_preprocess.validate import (
     ValidationOptions,
@@ -63,52 +51,29 @@ COMMANDS = {
     "validate",
     "readiness",
     "check-wgdi-outputs",
-    "adjudicate",
-    "adjudication-status",
-    "chromosomes",
     "batch",
     "audit",
     "convert",
+    "source-manifest",
     "migrate-species-names",
     "migrate-artifacts",
-    "migrate-layout",
     "check-names",
-    "prune",
-    "preflight",
-    "discover",
 }
 def _default_project_root() -> Path:
     """Locate the project root without assuming code lives inside it.
 
     Resolution order:
       1. ``PGCI_PROJECT_ROOT`` environment variable (explicit override)
-      2. the path map written by ``discover`` (pointer next to the code, then
-         the user's home directory) — this is what makes a copied skill work
-         on a new machine with no environment setup
-      3. sibling ``plant-genome-resources`` of the code tree (legacy layout)
-      4. the current working directory
+      2. sibling ``plant-genome-resources`` of the code tree (this repository's layout)
+      3. the current working directory
     """
     environment = os.environ.get("PGCI_PROJECT_ROOT", "").strip()
     if environment:
         return Path(environment).expanduser().resolve()
-    try:
-        from pgci_preprocess import machine_scan
-
-        pointer = machine_scan.read_pointer()
-        if pointer:
-            candidate = Path(pointer["project_root"]).expanduser()
-            if candidate.is_dir():
-                return candidate.resolve()
-    except (OSError, ValueError, FileNotFoundError):
-        pass
     here = Path(__file__).resolve()
     for parent in here.parents:
         candidate = parent / "plant-genome-resources"
-        if (
-            (candidate / "resources").is_dir()
-            or (candidate / OUTPUT_DIRNAME).is_dir()
-            or (candidate / "analysis_v2").is_dir()
-        ):
+        if (candidate / "resources").is_dir() or (candidate / "analysis_v2").is_dir():
             return candidate
     return Path.cwd()
 
@@ -126,7 +91,7 @@ def _add_project_root(parser: argparse.ArgumentParser) -> None:
         "--project-root",
         type=Path,
         default=PROJECT_ROOT,
-        help="Directory containing resources/ and data/ (default: this project).",
+        help="Directory containing resources/ and data/downloads/ (default: this project).",
     )
 
 
@@ -246,43 +211,39 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_project_root(run)
     run.add_argument("--species", default="", help="Comma-separated show IDs; empty means all.")
-    run.add_argument("--min-genes-per-sequence", type=int, default=50)
+    run.add_argument(
+        "--min-genes-per-sequence",
+        type=int,
+        default=500,
+        help=(
+            "Keep a sequence when its representative gene count (lens column 3) "
+            "is strictly above this value; OR-combined with "
+            "--min-length-bp-per-sequence."
+        ),
+    )
+    run.add_argument(
+        "--min-length-bp-per-sequence",
+        type=int,
+        default=10_000_000,
+        help=(
+            "Keep a sequence when its length in bp (lens column 2) is strictly "
+            "above this value; OR-combined with --min-genes-per-sequence."
+        ),
+    )
     run.add_argument("--coverage", type=float, default=0.90)
     run.add_argument("--max-sequences", type=int, default=200)
-    run.add_argument(
-        "--keep-all",
-        action="store_true",
-        help=(
-            "Also write the pre-filtering .all.* snapshot (pep/cds/gff/lens of "
-            "every candidate gene). Off by default: nothing downstream reads it "
-            "and it roughly doubles the bundle directory."
-        ),
-    )
-    run.add_argument(
-        "--sequence-mode",
-        choices=("chromosomes", "adaptive", "from-map"),
-        default="chromosomes",
-        help=(
-            "chromosomes (SOP default): keep only chromosome-mounted sequences, "
-            "fail closed when none exist; adaptive: fall back to gene-count/coverage "
-            "selection for fragmented assemblies; from-map: per-species mode from "
-            "resources/sequence_mode.tsv (written by `discover`)."
-        ),
-    )
-    run.add_argument(
-        "--min-genes-per-chromosome",
-        type=int,
-        default=100,
-        help=(
-            "Drop any WGDI chromosome with fewer than this many representative "
-            "genes (default: %(default)s; 0 disables). Applied after sequence "
-            "selection; exclusions are recorded in chr_map."
-        ),
-    )
     run.add_argument(
         "--overwrite",
         action="store_true",
         help="Replace existing valid output directories (default: preserve them).",
+    )
+    run.add_argument(
+        "--write-reports",
+        action="store_true",
+        help=(
+            "Also emit QC, mapping, rejected, full-bundle and project index files. "
+            "By default only the four WGDI files are written."
+        ),
     )
     run.add_argument(
         "--no-overwrite",
@@ -339,20 +300,12 @@ def build_parser() -> argparse.ArgumentParser:
     _add_project_root(validate)
     validate.add_argument("--expected-count", type=int)
     validate.add_argument("--no-compat-links", action="store_true")
+    validate.add_argument("--skip-hashes", action="store_true")
     validate.add_argument("--refresh-links", action="store_true")
     validate.add_argument(
         "--allow-not-ready",
         action="store_true",
         help="Accept wgdi_ready=no bundles for archival/data-integrity validation.",
-    )
-    validate.add_argument(
-        "--require-adjudication",
-        action="store_true",
-        help=(
-            "Hard gate: every species needs a current, accepting human "
-            "adjudication of its chromosome count (the lab SOP). Missing/stale/"
-            "mismatched sign-offs FAIL. The skill enables this by default."
-        ),
     )
     validate.add_argument("--report", type=Path)
     validate.set_defaults(func=_cmd_validate)
@@ -375,54 +328,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     integrity = sub.add_parser(
         "check-wgdi-outputs",
-        help=(
-            "Content-integrity check of one comparison's core WGDI products "
-            "(dotplot, collinearity); with --ks also the six Ks-stage products."
-        ),
+        help="Content-integrity check of one comparison's 8 WGDI products.",
     )
     integrity.add_argument("--folder", type=Path, required=True)
     integrity.add_argument("--prefix", required=True)
-    integrity.add_argument(
-        "--ks",
-        action="store_true",
-        help="Also require the Ks-stage products (WGDI_KS=true mode).",
-    )
     integrity.set_defaults(func=_cmd_check_wgdi_outputs)
-
-    adjudicate = sub.add_parser(
-        "adjudicate",
-        help="Record a human sign-off on the final WGDI chromosome count.",
-    )
-    _add_project_root(adjudicate)
-    adjudicate.add_argument("--species", required=True, help="Species code.")
-    adjudicate.add_argument("--confirmed-n", type=int, required=True)
-    adjudicate.add_argument(
-        "--decision", required=True, choices=sorted(DECISIONS)
-    )
-    adjudicate.add_argument("--reviewer", required=True)
-    adjudicate.add_argument("--rationale", default="")
-    adjudicate.set_defaults(func=_cmd_adjudicate)
-
-    adj_status = sub.add_parser(
-        "adjudication-status",
-        help="Report the adjudication gate status per species (authoritative).",
-    )
-    _add_project_root(adj_status)
-    adj_status.add_argument(
-        "--species", help="Comma-separated codes; default: read folder_list.txt."
-    )
-    adj_status.add_argument("--output", type=Path)
-    adj_status.set_defaults(func=_cmd_adjudication_status)
-
-    chromosomes = sub.add_parser(
-        "chromosomes",
-        help="Print the per-species chromosome inventory (count + genes each).",
-    )
-    _add_project_root(chromosomes)
-    chromosomes.add_argument(
-        "--species", help="Comma-separated codes; default: read folder_list.txt."
-    )
-    chromosomes.set_defaults(func=_cmd_chromosomes)
 
     batch = sub.add_parser(
         "batch",
@@ -440,12 +350,6 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--validate-expected-count", type=int)
     batch.add_argument("--require-compat-links", action="store_true")
     batch.add_argument("--species-names", type=Path)
-    batch.add_argument(
-        "--sequence-mode",
-        choices=("chromosomes", "adaptive"),
-        default="chromosomes",
-        help="Sequence selection policy for the run stage (SOP default: chromosomes).",
-    )
     batch.set_defaults(func=_cmd_batch)
 
     audit = sub.add_parser(
@@ -483,6 +387,31 @@ def build_parser() -> argparse.ArgumentParser:
     convert.add_argument("--accession-policy", default="legacy", choices=["strict", "legacy"])
     convert.set_defaults(func=_cmd_convert)
 
+    source_manifest = sub.add_parser(
+        "source-manifest",
+        help="Build or verify a role-level source manifest for a frozen species index.",
+    )
+    manifest_sub = source_manifest.add_subparsers(dest="manifest_command", required=True)
+    manifest_build = manifest_sub.add_parser(
+        "build", help="Build the manifest (and .sha256 sidecar) from index + QC + repairs."
+    )
+    _add_project_root(manifest_build)
+    manifest_build.add_argument("--index", type=Path, help="Frozen index TSV (default: resources/wgdi_v2_index.tsv).")
+    manifest_build.add_argument("--repairs", type=Path, help="Evidence-backed repair TSV applied before verification.")
+    manifest_build.add_argument(
+        "--raw-root", type=Path, action="append", default=[],
+        help="Read-only raw download root searched for hash-verified remaps (repeatable).",
+    )
+    manifest_build.add_argument("--output", type=Path, required=True)
+    manifest_build.add_argument("--json", action="store_true")
+    manifest_verify = manifest_sub.add_parser(
+        "verify", help="Verify the frozen manifest hash and every referenced source file."
+    )
+    manifest_verify.add_argument("--manifest", type=Path, required=True)
+    manifest_verify.add_argument("--no-rehash", action="store_true", help="Check content hash and sizes only.")
+    manifest_verify.add_argument("--json", action="store_true")
+    source_manifest.set_defaults(func=_cmd_source_manifest)
+
     migrate_names = sub.add_parser(
         "migrate-species-names",
         help="Update legacy s<show_id> metadata codes to abbreviations (index/QC only).",
@@ -516,15 +445,6 @@ def build_parser() -> argparse.ArgumentParser:
     migrate_artifacts_parser.add_argument("--json", action="store_true")
     migrate_artifacts_parser.set_defaults(func=_cmd_migrate_artifacts)
 
-    migrate_layout_parser = sub.add_parser(
-        "migrate-layout",
-        help="Rename analysis_v2/ to wgdi_input/ and repair index paths.",
-    )
-    _add_project_root(migrate_layout_parser)
-    migrate_layout_parser.add_argument("--dry-run", action="store_true")
-    migrate_layout_parser.add_argument("--json", action="store_true")
-    migrate_layout_parser.set_defaults(func=_cmd_migrate_layout)
-
     check_names = sub.add_parser(
         "check-names",
         help="Audit the abbreviation table against downloads, index and bundles.",
@@ -533,86 +453,6 @@ def build_parser() -> argparse.ArgumentParser:
     check_names.add_argument("--table", type=Path, help="Species abbreviation TSV override.")
     check_names.add_argument("--json", action="store_true")
     check_names.set_defaults(func=_cmd_check_names)
-
-    prune = sub.add_parser(
-        "prune",
-        help=(
-            "Delete optional artifacts from an existing project and rebuild the "
-            "index and SHA-256 manifest so validation stays valid."
-        ),
-    )
-    _add_project_root(prune)
-    prune.add_argument(
-        "--all-snapshots",
-        action="store_true",
-        help="Delete <Abbr>.all.* (pre-filtering snapshot; roughly half of the bundle directory).",
-    )
-    prune.add_argument(
-        "--compat-links",
-        action="store_true",
-        help=(
-            "Delete the root <Abbr>/ hard-link directories used only by the 0-6 "
-            "shell layer. They free no bytes; this only removes clutter."
-        ),
-    )
-    prune.add_argument("--dry-run", action="store_true", help="Report without deleting.")
-    prune.add_argument("--json", action="store_true", help="Print JSON instead of text.")
-    prune.set_defaults(func=_cmd_prune)
-
-    preflight = sub.add_parser(
-        "preflight",
-        help=(
-            "Read-only environment scan BEFORE installing: interpreter, installed "
-            "packages, conflicts, index reachability, external tools, reusable env."
-        ),
-    )
-    _add_project_root(preflight)
-    preflight.add_argument("--python-exe", default="", help="Interpreter to scan (default: current).")
-    preflight.add_argument("--requirements", type=Path, help="Pinned requirements file.")
-    preflight.add_argument("--no-network", action="store_true", help="Skip the index reachability probe.")
-    preflight.add_argument(
-        "--index-url", default="", help="Mirror to probe instead of the default package index."
-    )
-    preflight.add_argument("--json", action="store_true")
-    preflight.set_defaults(func=_cmd_preflight)
-
-    discover = sub.add_parser(
-        "discover",
-        help=(
-            "Scan this machine for the skill, the data folders and external tools, "
-            "then write resources/machine_paths.json + download_inventory.tsv. "
-            "Run this first on a new computer."
-        ),
-    )
-    discover.add_argument(
-        "roots",
-        nargs="*",
-        type=Path,
-        help=(
-            "Data folders to scan (default: CWD plus its data/ raw/ genomes/ "
-            "sub-folders, or PGCI_SCAN_ROOTS)."
-        ),
-    )
-    discover.add_argument(
-        "--project-root",
-        type=Path,
-        default=None,
-        help="Where to create resources/ (default: inferred parent of the species folders).",
-    )
-    discover.add_argument(
-        "--max-depth", type=int, default=4, help="Depth inside each species folder (default 4)."
-    )
-    discover.add_argument(
-        "--force",
-        action="store_true",
-        help="Overwrite an existing download_inventory.tsv / sequence_mode.tsv.",
-    )
-    discover.add_argument(
-        "--probe-network", action="store_true", help="Probe the package index while scanning."
-    )
-    discover.add_argument("--index-url", default="", help="Mirror to probe.")
-    discover.add_argument("--json", action="store_true", help="Print the full path map as JSON.")
-    discover.set_defaults(func=_cmd_discover)
     return parser
 
 
@@ -782,66 +622,25 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print("ERROR: --organelle-mt-min-genes must be >= 1", file=sys.stderr)
         return 2
     ids = set(_parse_ids(args.species)) or None
-
-    def make_options(mode: str) -> PipelineOptions:
-        return PipelineOptions(
-            project_root=args.project_root,
-            min_genes_per_sequence=args.min_genes_per_sequence,
-            target_gene_coverage=args.coverage,
-            max_sequences=args.max_sequences,
-            min_genes_per_chromosome=args.min_genes_per_chromosome,
-            sequence_mode=mode,
-            write_all_sequences=args.keep_all,
-            overwrite=args.overwrite,
-            gff_format=args.gff_format,
-            protein_normalization=args.protein_normalization,
-            accession_policy=args.accession_policy,
-            backfill_regions_from_transcripts=not args.no_transcript_region_backfill,
-            infer_organelles=not args.no_organelle_inference,
-            organelle_pattern=args.organelle_pattern,
-            organelle_mt_min_genes=args.organelle_mt_min_genes,
-            species_names_path=args.species_names,
-        )
-
+    options = PipelineOptions(
+        project_root=args.project_root,
+        min_genes_per_sequence=args.min_genes_per_sequence,
+        min_length_bp_per_sequence=args.min_length_bp_per_sequence,
+        target_gene_coverage=args.coverage,
+        max_sequences=args.max_sequences,
+        overwrite=args.overwrite,
+        write_reports=args.write_reports,
+        gff_format=args.gff_format,
+        protein_normalization=args.protein_normalization,
+        accession_policy=args.accession_policy,
+        backfill_regions_from_transcripts=not args.no_transcript_region_backfill,
+        infer_organelles=not args.no_organelle_inference,
+        organelle_pattern=args.organelle_pattern,
+        organelle_mt_min_genes=args.organelle_mt_min_genes,
+        species_names_path=args.species_names,
+    )
     try:
-        if args.sequence_mode == "from-map":
-            from pgci_preprocess.machine_scan import read_sequence_mode_map
-
-            mapping = read_sequence_mode_map(args.project_root)
-            if not mapping:
-                print(
-                    "ERROR: --sequence-mode from-map needs resources/sequence_mode.tsv; "
-                    "run `discover` first (or pass --sequence-mode chromosomes/adaptive).",
-                    file=sys.stderr,
-                )
-                return 2
-            inventory = args.project_root / "resources" / "download_inventory.tsv"
-            if not inventory.is_file():
-                print(f"ERROR: missing {inventory}", file=sys.stderr)
-                return 2
-            import csv
-
-            with inventory.open(encoding="utf-8", newline="") as handle:
-                registered = [
-                    row.get("showid", "").strip()
-                    for row in csv.DictReader(handle, delimiter="\t")
-                    if row.get("showid", "").strip()
-                ]
-            targets = ids if ids is not None else set(registered)
-            groups: dict[str, set[str]] = {}
-            for show_id in sorted(targets):
-                mode = mapping.get(show_id, "chromosomes")
-                groups.setdefault(mode, set()).add(show_id)
-            results = []
-            for mode, group in sorted(groups.items()):
-                print(f"[mode={mode}] {','.join(sorted(group))}")
-                results.extend(
-                    run_project(args.project_root, show_ids=group, options=make_options(mode))
-                )
-        else:
-            results = run_project(
-                args.project_root, show_ids=ids, options=make_options(args.sequence_mode)
-            )
+        results = run_project(args.project_root, show_ids=ids, options=options)
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -862,26 +661,17 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     except FileNotFoundError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    legacy_layout = is_legacy_output(canonical_root)
     if args.refresh_links:
-        if legacy_layout:
-            for message in sync_compat_links(canonical_root, workspace):
-                print(message)
-        else:
-            print(
-                f"{output_dirname(canonical_root)}/ 是单层布局："
-                "每个物种目录本身即 WGDI 输入，无需兼容链接"
-            )
+        for message in sync_compat_links(canonical_root, workspace):
+            print(message)
     try:
         result = validate_project(
             ValidationOptions(
                 project_root=workspace,
                 expected_count=args.expected_count,
-                # Compatibility directories belong to the legacy layout only;
-                # the single-layer bundle is already what WGDI reads.
-                require_compat_links=(not args.no_compat_links) and legacy_layout,
+                require_compat_links=not args.no_compat_links,
+                verify_hashes=not args.skip_hashes,
                 allow_not_ready=args.allow_not_ready,
-                require_adjudication=args.require_adjudication,
                 report_path=args.report,
             )
         )
@@ -901,7 +691,7 @@ def _cmd_readiness(args: argparse.Namespace) -> int:
     if args.species:
         ids = [item.strip() for item in args.species.split(",") if item.strip()]
     else:
-        folder_list = index_file(args.project_root, "folder_list.txt")
+        folder_list = args.project_root / "folder_list.txt"
         ids = (
             [
                 line.strip()
@@ -921,86 +711,10 @@ def _cmd_readiness(args: argparse.Namespace) -> int:
 
 
 def _cmd_check_wgdi_outputs(args: argparse.Namespace) -> int:
-    problems = check_comparison_outputs(args.folder, args.prefix, ks_enabled=args.ks)
+    problems = check_comparison_outputs(args.folder, args.prefix)
     for problem in problems:
         print(problem)
     return 1 if problems else 0
-
-
-def _species_ids(args: argparse.Namespace) -> list[str]:
-    if args.species:
-        return [item.strip() for item in args.species.split(",") if item.strip()]
-    folder_list = index_file(args.project_root, "folder_list.txt")
-    if folder_list.is_file():
-        return [
-            line.strip()
-            for line in folder_list.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-    return []
-
-
-def _cmd_adjudicate(args: argparse.Namespace) -> int:
-    try:
-        path = write_adjudication(
-            args.project_root,
-            args.species,
-            confirmed_n=args.confirmed_n,
-            decision=args.decision,
-            reviewer=args.reviewer,
-            rationale=args.rationale,
-        )
-    except ValueError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 2
-    status = gate_status(args.project_root, args.species)
-    print(
-        f"[{status}] {args.species} confirmed_n={args.confirmed_n} "
-        f"decision={args.decision} reviewer={args.reviewer}"
-    )
-    print(f"记录: {path}")
-    return 0
-
-
-def _cmd_adjudication_status(args: argparse.Namespace) -> int:
-    ids = _species_ids(args)
-    text = "".join(
-        f"{species_id}\t{gate_status(args.project_root, species_id)}\n"
-        for species_id in ids
-    )
-    if args.output:
-        args.output.write_text(text, encoding="utf-8")
-    else:
-        sys.stdout.write(text)
-    return 0
-
-
-def _cmd_chromosomes(args: argparse.Namespace) -> int:
-    import csv
-
-    ids = _species_ids(args)
-    missing = 0
-    for code in ids:
-        path = output_root(args.project_root) / code / f"{code}.chromosome_map.tsv"
-        if not path.is_file():
-            path = args.project_root / "analysis_v2" / code / f"{code}.chromosome_map.tsv"
-        if not path.is_file():
-            path = args.project_root / "clean_v2" / code / f"{code}.chromosome_map.tsv"
-        if not path.is_file():
-            print(f"{code}: 缺少染色体清单（先 run）")
-            missing += 1
-            continue
-        with path.open(encoding="utf-8", newline="") as handle:
-            rows = list(csv.DictReader(handle, delimiter="\t"))
-        total = sum(int(row["gene_count"]) for row in rows)
-        print(f"{code}: {len(rows)} 条染色体，共 {total} 个基因")
-        print("chromosome\tgene_count\tlength\tsource_seqid\tis_primary")
-        for row in rows:
-            print(
-                f"{row['chromosome']}\t{row['gene_count']}\t{row['length']}"
-                f"\t{row['source_seqid']}\t{row['is_primary']}"
-            )
-    return 1 if missing else 0
 
 
 def _cmd_batch(args: argparse.Namespace) -> int:
@@ -1018,7 +732,6 @@ def _cmd_batch(args: argparse.Namespace) -> int:
             validate_expected_count=args.validate_expected_count,
             require_compat_links=args.require_compat_links,
             species_names_path=args.species_names,
-            sequence_mode=args.sequence_mode,
         )
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -1098,6 +811,50 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     return 1 if failures else 0
 
 
+def _cmd_source_manifest(args: argparse.Namespace) -> int:
+    try:
+        if args.manifest_command == "build":
+            _rows, summary = build_source_manifest(
+                args.project_root,
+                index_path=args.index,
+                repairs_path=args.repairs,
+                raw_roots=tuple(args.raw_root),
+                output_path=args.output,
+            )
+            if args.json:
+                print(json.dumps(summary, ensure_ascii=False, indent=2))
+            else:
+                print(f"manifest={summary.get('manifest_path', '')}")
+                print(f"sha256={summary.get('manifest_sha256', '')}")
+                status_counts = summary.get("status_counts")
+                status_counts = status_counts if isinstance(status_counts, dict) else {}
+                blockers = summary.get("blockers")
+                blockers = blockers if isinstance(blockers, list) else []
+                print(f"species={summary.get('species_count', 0)} rows={summary.get('row_count', 0)}")
+                for status, count in sorted(status_counts.items()):
+                    print(f"  {status}: {count}")
+                for blocker in blockers:
+                    print(f"  BLOCKER {blocker}")
+            blockers = summary.get("blockers")
+            return 2 if isinstance(blockers, list) and blockers else 0
+        report = verify_source_manifest(args.manifest, rehash=not args.no_rehash)
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            print(f"manifest={report['manifest']}")
+            print(f"sha256={report['manifest_sha256']}")
+            print(f"rows={report['rows']} files_rehashed={report['files_rehashed']}")
+            problems = report.get("problems")
+            problems = problems if isinstance(problems, list) else []
+            for problem in problems:
+                print(f"  PROBLEM {problem}")
+            print("[OK]" if report["ok"] else "[FAIL]")
+        return 0 if bool(report.get("ok")) else 2
+    except SourceManifestError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
 def _cmd_migrate_species_names(args: argparse.Namespace) -> int:
     try:
         result = migrate_species_names(
@@ -1119,15 +876,6 @@ def _cmd_migrate_species_names(args: argparse.Namespace) -> int:
     if not result.dry_run:
         print(f"report={result.report_path}")
     return 1 if result.unresolved else 0
-
-
-def _cmd_migrate_layout(args: argparse.Namespace) -> int:
-    result = migrate_layout(args.project_root, dry_run=args.dry_run)
-    if args.json:
-        print(json.dumps(result.as_dict(), ensure_ascii=False, indent=2))
-    else:
-        print(render_layout(result))
-    return 0 if result.ok else 1
 
 
 def _cmd_migrate_artifacts(args: argparse.Namespace) -> int:
@@ -1183,109 +931,7 @@ def _cmd_check_names(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
-def _cmd_prune(args: argparse.Namespace) -> int:
-    if not args.all_snapshots and not args.compat_links:
-        print(
-            "ERROR: nothing selected; pass --all-snapshots and/or --compat-links",
-            file=sys.stderr,
-        )
-        return 2
-    try:
-        result = prune_project(
-            args.project_root,
-            all_snapshots=args.all_snapshots,
-            compat_links=args.compat_links,
-            dry_run=args.dry_run,
-        )
-    except Exception as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
-    if args.json:
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0
-    verb = "would remove" if result["dry_run"] else "removed"
-    print(
-        f"{verb}: files={result['removed_files']} dirs={result['removed_dirs']} "
-        f"bytes={result['removed_bytes']}"
-    )
-    if result["index_rows_updated"]:
-        print(f"index rows updated: {result['index_rows_updated']}")
-    if result["note"]:
-        print(result["note"])
-    if result["dry_run"]:
-        print("dry run: nothing was deleted")
-    return 0
-
-
-def _cmd_preflight(args: argparse.Namespace) -> int:
-    from pgci_preprocess import envcheck
-    from pgci_preprocess.version import __version__
-
-    report = envcheck.scan(
-        args.project_root,
-        python_exe=args.python_exe,
-        requirements=args.requirements or "",
-        source_version=__version__,
-        probe_index=not args.no_network,
-        index_url=args.index_url,
-    )
-    if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-    else:
-        print(envcheck.render(report))
-    plan = str(report["plan"])
-    return {"reuse": 0, "install": 0, "offline": 3, "blocked": 2}.get(plan, 2)
-
-
-def _cmd_discover(args: argparse.Namespace) -> int:
-    from pgci_preprocess import machine_scan
-
-    roots = [Path(item) for item in args.roots] or machine_scan.default_scan_roots()
-    config = machine_scan.build_config(
-        roots,
-        project_root=args.project_root,
-        max_depth=args.max_depth,
-        probe_index=args.probe_network,
-        index_url=args.index_url,
-    )
-    project_root = Path(config["paths"]["project_root"])
-    machine_scan.seed_resources(project_root)
-    config_path = machine_scan.write_config(
-        config, project_root / "resources" / machine_scan.CONFIG_FILENAME
-    )
-    machine_scan.write_discovery_report(config, project_root)
-    machine_scan.write_sequence_mode_map(config, project_root)
-    inventory = machine_scan.write_inventory(
-        config, project_root, overwrite=args.force
-    )
-    machine_scan.write_pointer(project_root, config_path)
-
-    if args.json:
-        print(json.dumps(config, ensure_ascii=False, indent=2))
-    else:
-        print(machine_scan.render(config))
-        print(f"清单     : {inventory}")
-        print(f"路径地图 : {config_path}")
-    if not config["species"]:
-        print(
-            "未发现物种目录。请把数据所在文件夹作为参数传入，例如："
-            "python -m pgci_preprocess discover D:\\data\\my-project",
-            file=sys.stderr,
-        )
-        return 1
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
-    # A non-UTF-8 Windows console (cp1252) must not turn a localized message
-    # into a crash; degrade unencodable characters instead of failing the run.
-    for stream in (sys.stdout, sys.stderr):
-        reconfigure = getattr(stream, "reconfigure", None)
-        if reconfigure is not None:
-            try:
-                reconfigure(errors="replace")
-            except (ValueError, OSError):
-                pass
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] not in COMMANDS and not argv[0].startswith("-"):
         print(f"ERROR: unknown command {argv[0]!r}; choose from {', '.join(sorted(COMMANDS))}", file=sys.stderr)

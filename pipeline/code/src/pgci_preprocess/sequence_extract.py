@@ -45,6 +45,7 @@ class _Segment:
     start: int
     end: int
     strand: str
+    phase: int
     transcript_id: str
     protein_id: str
     translation_table: int
@@ -93,6 +94,7 @@ def _read_segments(
                 raise SequenceExtractionError(
                     f"{gff_path.name}:{line_number}: invalid CDS phase {phase_text!r}"
                 )
+            phase = 0 if phase_text in {"", "."} else int(phase_text)
             attributes = parse_attributes(attr_text)
             raw_table = attributes.get("transl_table", "").strip() or "1"
             try:
@@ -138,6 +140,7 @@ def _read_segments(
                         start=start,
                         end=end,
                         strand=strand,
+                        phase=phase,
                         transcript_id=parent,
                         protein_id=protein_id,
                         translation_table=translation_table,
@@ -258,12 +261,30 @@ def extract_cds_pep_from_gff(
                 raise SequenceExtractionError(
                     f"transcript {transcript_id!r} CDS segments mix transl_table values"
                 )
-            cds = "".join(
-                sequence[item.start - 1 : item.end]
-                for item in transcript_segments
+            strand = next(iter(strands))
+            # Splice in transcription order so the annotated phase of the
+            # 5'-most segment can trim an incomplete leading codon.  GFF3 phase
+            # counts bases from the feature's 5' end, which is ``end`` on the
+            # minus strand; ignoring it shifts the reading frame and silently
+            # drops genes whose first segment is 5'-partial.
+            ordered_segments = sorted(
+                transcript_segments,
+                key=lambda item: item.start if strand == "+" else -item.start,
             )
-            if next(iter(strands)) == "-":
-                cds = _reverse_complement(cds)
+            pieces: list[str] = []
+            for index, item in enumerate(ordered_segments):
+                piece = sequence[item.start - 1 : item.end]
+                if strand == "-":
+                    piece = _reverse_complement(piece)
+                if index == 0 and item.phase:
+                    if item.phase >= len(piece):
+                        counts["cds_shorter_than_phase"] += 1
+                        piece = ""
+                    else:
+                        piece = piece[item.phase :]
+                        counts["cds_trimmed_partial_phase"] += 1
+                pieces.append(piece)
+            cds = "".join(pieces)
             if not cds:
                 counts["empty_cds"] += 1
                 continue
