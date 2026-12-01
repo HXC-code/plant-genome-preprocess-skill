@@ -11,7 +11,7 @@ cd code
 python -m pgci_preprocess --version
 ```
 
-输出 `pgci_preprocess 3.8.0` 表示本地环境已就绪。
+输出 `pgci_preprocess 3.9.0` 表示本地环境已就绪。
 
 ### 换电脑后第一步：扫描本机路径
 

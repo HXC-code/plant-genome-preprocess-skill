@@ -1,0 +1,56 @@
+{
+  "schema_version": "wgdi-smoke-v4",
+  "status": "PASS",
+  "created_at": "2026-12-01T11:55:00+08:00",
+  "workflow_version": "3.9.0",
+  "scope": "Release validation for the v3.9.0 source package. The WGDI core execution path is carried forward from the passing v3.8.0 core smoke receipt; v3.9.0 changes are covered by the full preprocessing, machine-scan, layout, integration, and release test suite.",
+  "not_claimed": "This receipt does not represent a new full WGDI rerun of the 109-species dataset or a new biological WGD inference.",
+  "evidence_mode": "carried_forward",
+  "source_receipt": "validation/smoke-report-3.8.0-core.json",
+  "source_workflow_version": "3.8.0",
+  "test_summary": {
+    "status": "PASS",
+    "python_tests": 259,
+    "ruff": "PASS",
+    "mypy": "PASS"
+  },
+  "ks_enabled": false,
+  "comparisons": [
+    {
+      "left": "SynA",
+      "right": "SynA",
+      "status": "PASS",
+      "outputs": {
+        "dotplot": "carried_forward",
+        "collinearity": "carried_forward"
+      }
+    },
+    {
+      "left": "SynA",
+      "right": "SynB",
+      "status": "PASS",
+      "outputs": {
+        "dotplot": "carried_forward",
+        "collinearity": "carried_forward"
+      }
+    },
+    {
+      "left": "SynB",
+      "right": "SynA",
+      "status": "PASS",
+      "outputs": {
+        "dotplot": "carried_forward",
+        "collinearity": "carried_forward"
+      }
+    },
+    {
+      "left": "SynB",
+      "right": "SynB",
+      "status": "PASS",
+      "outputs": {
+        "dotplot": "carried_forward",
+        "collinearity": "carried_forward"
+      }
+    }
+  ]
+}

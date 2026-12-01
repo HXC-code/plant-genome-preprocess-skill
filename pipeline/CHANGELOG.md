@@ -1,12 +1,40 @@
 # Changelog
 
-## Unreleased — 两目录布局：输入归 wgdi_input，结果归 wgdi_output（2026-11-23）
+## 3.9.0 — 2026-12-01
 
-- 取消 `Auto_wgdi/` 比较目录树与 `Auto_pep/` 顶层目录：DIAMOND 结果、数据库、设置和日志进入 `wgdi_input/blast/`；49 个扁平配置进入 `wgdi_input/config/`；点图与共线性块统一写入 `wgdi_output/results/`，日志与阶段断点标记分别写入 `wgdi_output/logs/`、`wgdi_output/state/`。
-- 扫描元数据目录正名为 `metadata/`（`folder_list.txt`、`species_map.tsv`、`skipped_species.txt`、`data-validation-report.tsv` 也移入）；`resources/` 保留为目录联接以兼容既有代码路径，不产生第二份数据。项目根新增 `README.md` 目录说明。
-- `discover` 自动完成 `resources` → `metadata` 改名与兼容联接；`run_homology.sh` 修复 `wgdi_input/blast` 被误当作物种根目录的问题，并清理 `species_map.tsv.tmp.*` 残留。
-- 配置与执行全部使用项目相对路径，换机或整体搬移无需重写配置；阶段级断点续跑与 fail-fast 校验保留。
-- 修复引导器误复用非目标 `--env-dir`、Windows 总控从项目根错误查找 skill 工具、核心模式误要求 Ks 工具，以及 WSL 向 Windows Python 传递 Linux 路径的问题。新机器的 Linux/WGDI 解释器仍由 `discover` 现场确认或由 `WGDI_PYTHON` 显式指定，不扫描其他用户目录。
+- 发布跨机器数据扫描和项目路径指针：`discover` 识别数据、序列模式、解释器和外部工具。
+- 第 4 步采用 `wgdi_input/` 与 `wgdi_output/` 两目录布局，比较配置和结果使用项目相对路径。
+- 合并旧比较脚本为 `2gen_wgdi_conf.sh` 和 `3run_wgdi.sh`，阶段指纹支持断点续跑。
+- 新增环境预检、依赖冲突诊断、离线核心安装、索引镜像、安装日志分类和 `doctor` 包冲突检查。
+- 统一主程序仓和技能仓版本，历史 `v3.8.0` 保持原 tag 与 Release 内容。
+
+## Unreleased — WGDI 两目录布局与轻量比较层（2026-11-23）
+
+第 4 步改为“输入归 `wgdi_input/`、结果归 `wgdi_output/`”，每个比较只保留
+一份扁平配置，不再复制四件套、BLAST 表或执行脚本。
+
+### 布局与配置
+- DIAMOND 结果、数据库、设置和日志统一进入 `wgdi_input/blast/`；每个比较一个
+  `wgdi_input/config/<pair>.conf`；点图、共线性块和 Ks 产物统一进入
+  `wgdi_output/results/`，运行日志与阶段标记分别进入 `wgdi_output/logs/` 和
+  `wgdi_output/state/`。
+- 配置由 `species_map.tsv` 解析物种目录与四件套，全部使用项目相对路径；整体
+  搬移项目或换机无需重写配置。
+- 扫描元数据正名为 `metadata/`，`resources/` 作为兼容联接保留。若无权限创建
+  联接，读取端会依次回退 `metadata/`、`resources/`、项目根，不依赖联接是否成功。
+
+### 脚本与校验
+- `2run_pre_wgdi.sh`、`3blast_to_wgdi.sh`、`4run_wgdi_different.sh`、
+  `5run_wgdi_same.sh`、`6run_wgdi.sh` 合并为 `2gen_wgdi_conf.sh` 与
+  `3run_wgdi.sh`；Windows 总控相应为 3 步，Ks 仍是显式可选分支。
+- 阶段断点同时校验配置内容、BLAST、GFF/lens、CDS/PEP 和 WGDI 启动器指纹；
+  相同配置重新生成不会误触发重算，参数或输入变化则会重建对应阶段。
+- 冒烟收集器 schema 升至 `wgdi-smoke-v4`，按单一 BLAST 副本、
+  `wgdi_output/results/` 产物和阶段标记验收。
+- 修复 WSL 调 Windows Python/WGDI 时的路径转换、shell 文件 CRLF、Windows 总控
+  优先错误查找项目根下工具、核心模式被 Ks 依赖误拦截，以及显式新建
+  `--env-dir` 被误判为可复用旧环境的问题。新机器仍须现场运行 `discover` 或
+  显式设置 `WGDI_PYTHON`，不自动沿用他人的 Linux 安装路径。
 
 ## Unreleased — 产物目录统一为 wgdi_input（2026-11-22）
 

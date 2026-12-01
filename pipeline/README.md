@@ -2,13 +2,13 @@
 
 把本地植物基因组注释与序列整理成 WGDI 可用的四件套，并继续完成 **DIAMOND 同源比对、WGDI 点图与共线性块鉴定**。Ks 分析作为可选分支，由使用者明确开启。
 
-当前版本：**3.8.0**
+当前版本：**3.9.0**
 
 - [快速上手](QUICKSTART.md)
 - [实验室整体流程](code/docs/WORKFLOW.md)
 - [版本记录](CHANGELOG.md)
 - [验证与发布门禁](VALIDATION.md)
-- [v3.8.0 Release](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.8.0)
+- [v3.9.0 Release](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.9.0)
 - [Agent Skill](https://github.com/HXC-code/plant-genome-preprocess-skill)
 
 ## 流程范围
@@ -48,6 +48,14 @@
 | **数据可在项目外** | `paths.data_root` 记录真实数据目录，`downloads_root()` 优先采用 |
 | **逐物种序列模式** | `run --sequence-mode from-map` 按 `sequence_mode.tsv` 分别套用严格/adaptive |
 | **配对与识别修复** | 细胞器只按整套序列比例判定；参考库不参与配对；以注释为锚点校验 seqid/ID，避免混拼两套组装 |
+
+## 3.9.0 重点变化
+
+- 新增跨机器扫描：`discover` 自动识别数据、解释器和外部工具，并写入项目指针。
+- 第 4 步统一为 `wgdi_input/` 与 `wgdi_output/` 两目录布局，配置和结果使用项目相对路径。
+- 新增安装前环境预检、依赖冲突检查、离线模式、索引镜像和安装日志诊断。
+- 删除旧的多脚本比较层，统一为 `2gen_wgdi_conf.sh` 与 `3run_wgdi.sh`，支持阶段指纹和断点续跑。
+- 技能说明改为“扫描 → 登记 → 预处理 → 验证 → 同源比对 → WGDI → 交付证据”的执行链。
 
 ## 3.8.0 重点变化
 
@@ -567,14 +575,16 @@ python -m pgci_preprocess migrate-artifacts --project-root D:\plant_project
 
 | 版本 | 状态 | 说明 |
 | --- | --- | --- |
-| **v3.8.0** | 当前主页版本 | 目录瘦身：`.all.*` 改为可选、跨层硬链接、新增 `prune` |
+| **v3.9.0** | 当前主页版本 | 跨机器扫描、两目录布局、轻量 WGDI 执行链、安装预检 |
+| [v3.8.0](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.8.0) | 历史 Release | 目录瘦身：`.all.*` 改为可选、跨层硬链接、新增 `prune` |
 | [v3.7.0](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.7.0) | 历史 Release | 对齐整体流程第 1–4 步；CDS 优先代表转录本；严格染色体模式；Ks 可选 |
 | [v3.6.2](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.6.2) | 历史 Release | 修复非 UTF-8 Windows 控制台打印染色体清单异常 |
 | [v3.6.1](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.6.1) | 历史 Release | `run` 调用时打印染色体清单 |
 | [v3.6.0](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.6.0) | 历史 Release | 引入染色体清单、100 基因下限和人工裁决门禁 |
 | [v3.5.5](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.5.5) | 历史 Release | 线粒体推断、readiness 和产物完整性检查 |
 
-历史 Release 保持原有 tag 与内容，不改写、不移动。当前首页、开发和后续修正以 `main` 分支的 v3.8.0 系列为主。
+历史 Release 保持原有 tag 与内容，不改写、不移动。当前首页、开发和后续修正以
+`main` 分支的 v3.9.0 系列为主。
 
 ## 测试与验证
 
