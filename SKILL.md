@@ -1,196 +1,125 @@
 ---
 name: plant-wgdi-preprocess
-description: 植物比较基因组的本地数据整理、WGDI 输入构建、DIAMOND 同源比对和 WGDI 点图/共线性分析（实验室流程第 1–4 步，Ks 可选）。适用于跨机器重建项目路径、代表转录本筛选、染色体人工裁决、两两同源比较和可追溯结果交付。
+description: 用 DIAMOND/BLAST 和 WGDI 分析植物基因组共线性，生成可追溯的四件套、点图、共线性块与可选 Ks 结果。适用于新项目扫描、单物种或批量预处理、染色体裁决、同源比对、WGDI 运行、断点续跑和结果审计。
 ---
 
 # 植物基因组 WGDI 与 DIAMOND 分析
 
-按实验室《整体流程》直接完成以下工作：
+`pipeline/` 是完整可运行工程。每次任务沿同一条证据链推进：
 
-- 扫描本地数据，识别注释、genome、CDS 和蛋白文件，并配对同一套组装。
-- 整理 GFF/GFF3、GTF、GBFF/GenBank 注释，统一基因、转录本、序列和物种命名。
-- 选择代表转录本，生成 WGDI 四件套 `<Abbr>.pep`、`.cds`、`.new.gff`、`.lens`。
-- 生成染色体清单、基因映射、序列映射、剔除记录、QC 报告和输入指纹。
-- 执行物种内部、物种间 DIAMOND 或 BLAST 两两同源比对。
-- 生成 WGDI 点图、共线性块、block 统计和对应关系文件。
-- 按需执行 Ks、block-Ks 和 Ks 峰值拟合。
-- 批量处理多个物种，按 readiness 和人工裁决结果筛选可分析物种。
-- 迁移旧 `analysis_v2/` 布局和旧 `s<show_id>` 命名。
-- 输出四件套、点图、共线性和统计表，供系统发育、文献核对、多重共线性和圈图分析继续使用。
+**扫描 → 登记 → 预处理 → 验证 → 同源比对 → WGDI → 交付证据**
 
-## 执行规则
+开始任务时先说明当前物种、输入位置、准备执行的步骤和最终产物，然后直接执行。
 
-1. 代表转录本按 **CDS 长度最长优先，等长时按稳定转录本 ID 字典序**选择。
-2. 每项过滤和删除写入 `removed_list.tsv`、`chr_map.tsv` 或 QC，保留完整原因。
-3. 默认使用严格染色体模式。没有染色体挂载证据时报告
-   `no_chromosome_sequences`；使用者确认是碎片化组装后，可使用
-   `--sequence-mode adaptive`。
-4. 人工染色体裁决绑定 QC 版本与 SHA-256。预处理重跑后，旧签字自动失效。
-5. Ks 由使用者明确要求后启用。
-6. 新机器先重新扫描路径；项目、配置和代码使用当前机器解析出的路径。
-7. 需要瘦身时使用 `prune`，同步更新索引和校验信息。
+## 选择入口
 
-## 与用户沟通
+- 新电脑、数据搬家或路径未知：从“步骤 0”开始。
+- 已有项目且数据尚未登记：从“步骤 1”开始。
+- 已有合格四件套：直接进入“步骤 3”或“步骤 4”。
+- 已有 BLAST/DIAMOND 结果：进入“步骤 4”。
+- 用户要求 Ks：执行“步骤 4”的可选 Ks 分支。
 
-开始任务时直接说明当前处理对象、需要的输入、计划执行的步骤和预计产物。
-遇到缺失文件、格式歧义或需要人工确认的情况时，说明具体文件、检查结果和下一步操作。
+入口选择完成即给出项目根目录和本轮目标。
 
-## 项目结构
+## 步骤 0：扫描项目
 
-推荐布局：
+运行：
+
+```bash
+python3 <skill>/pipeline/discover.py <RAW_DATA_ROOT> \
+  --project-root <PROJECT_ROOT>
+```
+
+数据已在 `<PROJECT_ROOT>/data/` 下时省略 `<RAW_DATA_ROOT>`。脚本按内容识别
+genome、CDS、蛋白和注释文件，配对同一套组装，并写入：
 
 ```text
-<PROJECT_ROOT>/
-├── data/                       # 原始数据，只读
-├── metadata/                   # 扫描索引、映射、裁决、校验报告
-├── resources/                  # metadata/ 的兼容别名（联接或回退目录）
-├── wgdi_input/
-│   ├── <Abbr>/                 # 四件套与追溯文件
-│   ├── blast/                  # DIAMOND 数据库、结果、设置和日志
-│   └── config/                 # 每个比较一份扁平 <pair>.conf
-└── wgdi_output/
-    ├── results/                # .png、.icl 和可选 Ks 产物
-    ├── logs/                   # 每个比较的运行日志
-    └── state/                  # 阶段断点与 Ks 中间文件
+metadata/machine_paths.json
+metadata/download_inventory.tsv
+metadata/sequence_mode.tsv
+metadata/discovery_report.tsv
 ```
 
-`metadata/` 是首选位置；读取代码依次回退 `metadata/`、`resources/` 和项目根。
-因此即使系统不允许创建兼容联接，流程也应继续工作。
-
-## 步骤 0：新机器先扫描
-
-`discover` 不需要先安装 Python 包，任意 Python ≥ 3.11 即可运行。
-
-Linux / WSL：
+需要检查解释器或外部工具时运行：
 
 ```bash
-python3 /path/to/plant-wgdi-preprocess/pipeline/discover.py \
-  /path/to/raw-data \
-  --project-root /path/to/project
+python3 -m pgci_preprocess doctor
+bash <skill>/pipeline/bin/wgdi --version
 ```
 
-Windows PowerShell：
+完成标准：项目指针对应本轮项目，清单中的物种数量与扫描发现一致，每个物种都有
+明确的输入角色或具体失败原因。
 
-```powershell
-python <skill>\pipeline\discover.py E:\raw_data --project-root D:\plant_project
-```
+遇到文件角色冲突、格式异常或新机器环境问题，读取
+[`pipeline/QUICKSTART.md`](pipeline/QUICKSTART.md) 和
+[`pipeline/code/docs/data-validation.md`](pipeline/code/docs/data-validation.md)。
 
-如果数据已经在项目的 `data/` 下，可省略数据目录：
-
-```bash
-python3 /path/to/plant-wgdi-preprocess/pipeline/discover.py
-```
-
-扫描会：
-
-- 按文件内容识别注释、genome、CDS 和蛋白；
-- 自动配对同一套组装；
-- 判断逐物种染色体证据；
-- 写入 `metadata/machine_paths.json`、`download_inventory.tsv`、
-  `sequence_mode.tsv` 和 `discovery_report.tsv`；
-- 写入项目指针，使后续命令可以省略 `--project-root`。
-
-指针优先位于 `pipeline/code/.pgci-machine.json`，只读安装时回落到用户主目录。
-换电脑、换盘或数据搬家后必须重新扫描。
-
-### WGDI Python 环境
-
-WGDI 启动器只从以下来源选择解释器：
-
-1. 显式指定的 `WGDI_PYTHON`；
-2. 当前激活的 conda 环境；
-3. 项目内 `.venv` / `.wgdi-env`；
-4. PATH 上的 `python3` / `python`。
-
-解释器从上述四个来源中选择。新 Linux 机器应激活目标环境后执行 `discover`，
-或者由使用者明确提供：
-
-```bash
-export WGDI_PYTHON=/confirmed/path/to/python
-```
-
-启动器和环境检查可用以下命令确认：
-
-```bash
-bash /path/to/plant-wgdi-preprocess/pipeline/bin/wgdi --version
-```
-
-## 步骤 1：建立项目和登记输入
+## 步骤 1：登记输入
 
 安装预处理程序：
 
 ```bash
-cd /path/to/plant-wgdi-preprocess/pipeline/code
+cd <skill>/pipeline/code
 python3 -m pip install -e ".[gbff]"
 ```
 
-普通预处理不需要 Biopython；GTF、GBFF/GenBank 转换和对应测试需要。
-
-建立项目：
+建立项目并登记物种：
 
 ```bash
-python3 -m pgci_preprocess init-project --project-root /path/to/project
-```
+python3 -m pgci_preprocess init-project --project-root <PROJECT_ROOT>
 
-登记一个拥有显式路径的物种：
-
-```bash
 python3 -m pgci_preprocess init-project \
-  --project-root /path/to/project \
-  --show-id 2848 \
-  --scientific-name "Morus notabilis" \
-  --order Rosales \
-  --family Moraceae \
-  --genome genome.fasta.gz \
-  --gff annotation.gff3.gz \
-  --cds cds.fa.gz \
-  --pep pep.fa.gz
+  --project-root <PROJECT_ROOT> \
+  --show-id <SHOW_ID> \
+  --scientific-name "<SPECIES>" \
+  --order "<ORDER>" \
+  --family "<FAMILY>" \
+  --genome <GENOME> \
+  --gff <GFF> \
+  --cds <CDS> \
+  --pep <PEP>
 ```
 
-批量数据应放在：
+批量项目将物种目录放在：
 
 ```text
-data/<show_id>_<Order>_<Family>(<Species>)/
+<PROJECT_ROOT>/data/<show_id>_<Order>_<Family>(<Species>)/
 ```
 
-旧布局 `data/downloads/` 仍可读取。批量清单为
-`metadata/download_inventory.tsv`；同一角色有多个候选时写 `A|B`，由程序校验并
-选择唯一兼容文件。可使用 `prepare` 和 `batch` 进行批量路由，具体参数以
-`python -m pgci_preprocess prepare --help` / `batch --help` 为准。
+然后检查 `metadata/download_inventory.tsv`，按需运行 `prepare` 和 `batch`。
 
-## 步骤 2：预处理、人工裁决和校验
+完成标准：目标物种完成登记，`doctor` 的失败项均给出具体文件或工具，批量清单中的
+每个输入角色都能解析到唯一来源。
 
-按扫描结果逐物种选择模式：
+## 步骤 2：预处理与人工裁决
+
+按扫描结果运行：
 
 ```bash
 python3 -m pgci_preprocess run --sequence-mode from-map
 ```
 
-也可以显式指定：
+显式模式：
 
 ```bash
 python3 -m pgci_preprocess run --sequence-mode chromosomes
 python3 -m pgci_preprocess run --sequence-mode adaptive
 ```
 
-`adaptive` 只用于经人工确认的碎片化组装。为替换已有有效结果，必须显式增加
-`--overwrite`。
+`adaptive` 用于用户确认过的碎片化组装。替换有效结果时增加 `--overwrite`；保留
+筛选前快照时增加 `--keep-all`。
 
-查看染色体或 WGDI 序列：
-
-```bash
-python3 -m pgci_preprocess chromosomes --species <code>
-```
-
-人工确认最终数量：
+查看并确认候选序列：
 
 ```bash
+python3 -m pgci_preprocess chromosomes --species <CODE>
+
 python3 -m pgci_preprocess adjudicate \
-  --species <code> \
+  --species <CODE> \
   --confirmed-n <N> \
   --decision accept \
-  --reviewer "<实际复核人>" \
-  --rationale "<核型或文献依据>"
+  --reviewer "<REVIEWER>" \
+  --rationale "<EVIDENCE>"
 ```
 
 执行质量门禁：
@@ -201,164 +130,136 @@ python3 -m pgci_preprocess check-names
 python3 -m pgci_preprocess audit
 ```
 
-单物种产物位于 `wgdi_input/<Abbr>/`，四件套为：
+每个物种输出：
 
 ```text
-<Abbr>.pep
-<Abbr>.cds
-<Abbr>.new.gff
-<Abbr>.lens
+wgdi_input/<Abbr>/<Abbr>.pep
+wgdi_input/<Abbr>/<Abbr>.cds
+wgdi_input/<Abbr>/<Abbr>.new.gff
+wgdi_input/<Abbr>/<Abbr>.lens
 ```
 
-追溯文件包括 `chromosome_map.tsv`、`gene_map.tsv`、`removed_list.tsv`、
-`chr_map.tsv`、`qc.json` 和 `qc_record.md`。
+同目录保留 `chromosome_map.tsv`、`gene_map.tsv`、`chr_map.tsv`、
+`removed_list.tsv`、`qc.json` 和 `qc_record.md`。
 
-默认不生成筛选前的 `.all.*` 快照。需要保留时使用 `run --keep-all`；
-已有项目可用 `prune --all-snapshots --dry-run` 先评估，再去掉 `--dry-run`。
+完成标准：四件套齐全，GFF/CDS/PEP 的基因 ID 一致，坐标与 lens 通过校验；
+`wgdi_ready`、人工裁决和 QC 状态均可逐物种复核。
 
-## 步骤 3：DIAMOND 同源比对
+表示例选择、序列过滤和交付格式发生变化时，先读取
+[`pipeline/code/docs/WORKFLOW.md`](pipeline/code/docs/WORKFLOW.md) 和
+[`pipeline/VALIDATION.md`](pipeline/VALIDATION.md)。
+
+## 步骤 3：DIAMOND/BLAST 同源比对
+
+运行：
 
 ```bash
-cd /path/to/plant-wgdi-preprocess/pipeline
+cd <skill>/pipeline
 bash run_homology.sh
 ```
 
-也可使用兼容入口：
+兼容入口：
 
 ```bash
 bash 1run_diamond.sh
-bash 1run_blast.sh       # 显式切到 BLAST+
+bash 1run_blast.sh
 ```
 
-默认参数和输出：
+默认参数为 DIAMOND `very-sensitive`、e-value `1e-5`，执行物种内和物种间有序
+两两比较。结果写入：
 
-- DIAMOND `very-sensitive`；
-- e-value `1e-5`；
-- 物种内和物种间有序两两比较；
-- 数据库与设置：`wgdi_input/blast/`；
-- 命中表：`wgdi_input/blast/<A>_pep/<A>_<B>.blast`；
-- 物种映射：`metadata/species_map.tsv`；
-- 跳过目录的物种：`metadata/skipped_species.txt`。
+```text
+wgdi_input/blast/<LEFT>_pep/<LEFT>_<RIGHT>.blast
+```
 
-下游运行前检查 `wgdi_ready`、QC 和人工裁决状态，并通过这些门禁选择物种。
+运行状态记录在 `metadata/species_map.tsv` 和
+`metadata/skipped_species.txt`。
 
-## 步骤 4：WGDI 点图和共线性
+完成标准：计划中的每个比较对都有非空结果；被跳过物种均记录 readiness、QC 或
+人工裁决原因。
 
-先生成配置，再执行：
+## 步骤 4：WGDI 共线性与可选 Ks
+
+生成配置并运行：
 
 ```bash
 bash 2gen_wgdi_conf.sh all
 bash 3run_wgdi.sh
 ```
 
-可选模式：
+只做跨物种比较：
 
 ```bash
 bash 2gen_wgdi_conf.sh different
 bash 3run_wgdi.sh different
 ```
 
-配置由 `metadata/species_map.tsv` 生成，使用项目相对路径，并直接引用四件套和 BLAST。
-核心模式每个比较产出：
+核心产物：
 
 ```text
 wgdi_output/results/<pair>.png
 wgdi_output/results/<pair>.icl
 ```
 
-`3run_wgdi.sh` 按阶段记录指纹并断点续跑。配置内容、BLAST、GFF/lens、
-CDS/PEP 或 WGDI 启动器发生变化时，相应阶段会自动重建。
-
-### Ks 可选分支
-
-只有使用者明确要求时才执行：
+运行器按输入、配置和启动器指纹断点续跑。需要 Ks 时：
 
 ```bash
 WGDI_KS=true bash 2gen_wgdi_conf.sh all
 WGDI_KS=true bash 3run_wgdi.sh
 ```
 
-追加产物：
+Ks 分支追加：
 
 ```text
-.ks
-.bi.csv
-.bi.c.csv
-.bk.png
-.kp.png
-.pf.png
+.ks  .bi.csv  .bi.c.csv  .bk.png  .kp.png  .pf.png
 ```
 
-Ks 还要求 MUSCLE、PAML `yn00`、Perl 和 PAL2NAL v14。缺少这些工具时明确报告
-缺失项；Ks 结果通过启用 Ks 分支并完成上述工具检查后生成。
-
-## Windows 总控
-
-Windows 用户可让总控依次执行第 1–3 步：
+Windows 使用：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File <skill>\pipeline\run_all_pipeline.ps1
-```
-
-启用 Ks：
-
-```powershell
 powershell -ExecutionPolicy Bypass -File <skill>\pipeline\run_all_pipeline.ps1 -WithKs
 ```
 
-常用只读检查：
+只读检查使用 `-CheckOnly` 或 `-DryRun`。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File <skill>\pipeline\run_all_pipeline.ps1 -CheckOnly
-powershell -ExecutionPolicy Bypass -File <skill>\pipeline\run_all_pipeline.ps1 -DryRun
-```
+完成标准：每个计划比较都有有效的 `.png` 和 `.icl`；Ks 分支的六类追加产物均通过
+内容完整性检查。断点续跑后，最终产物与本轮输入和配置指纹一致。
 
-## 支持的输入
+## 结果交付
 
-文件角色以内容为主，后缀仅为提示。`.gz`、`.bz2`、`.xz` 和单成员 `.zip`
-按压缩魔数识别。
+交付摘要包含：
 
-| 类型 | 支持内容 |
-| --- | --- |
-| 注释 | GFF/GFF3、GTF、GBFF/GenBank、七列功能注释 CSV/TSV |
-| GFF 结构 | standard、transcript_only、simplified5、gene_span、gene_cds_direct |
-| 序列 | genome、CDS、蛋白 FASTA |
-| 非标准后缀 | 内容符合格式时仍可识别；`.lens` 仅作为输出，不作为输入 |
+- 项目根、物种代码和输入来源；
+- 实际执行的步骤与关键参数；
+- readiness、人工裁决和 QC 状态；
+- 完成的比较数量及结果目录；
+- 跳过或失败的物种、原因和下一步操作；
+- 四件套、点图、共线性块和可选 Ks 的准确路径。
 
-ZIP 输入使用单个非空数据文件。同一目录存在多套候选时，清单中的 `A|B` 由评分和
-兼容性校验处理；遇到平局或无法配对时停止并请求复核。
+完成标准：用户可从摘要定位每个结论对应的输入、命令、QC 和结果文件。
 
-## 常见输入处理
+## 工作规则
 
-| 情况 | 行为 |
-| --- | --- |
-| 无染色体挂载证据 | `no_chromosome_sequences`；人工确认后才可用 adaptive |
-| 只有 genome，没有注释 | `annotation_missing`，不凭空生成 GFF |
-| 有注释/CDS/PEP，没有 genome | 允许；由 CDS 和转录本坐标计算长度、回填 region |
-| 只有 GTF 或 GBFF | 转换后继续 |
-| 多套重复候选 | 评分选择；歧义时停止并要求复核 |
-| 细胞器混入 | 自动推断并记录 `review_candidates` |
-| 旧 `analysis_v2/` | 用 `migrate-layout --dry-run` 预演后迁移 |
-| 旧 `s<show_id>` 名称 | 用 `migrate-artifacts` 幂等迁移 |
+1. 代表转录本按“CDS 长度最长优先，等长时按稳定转录本 ID 字典序”选择。
+2. 每项筛选写入 `removed_list.tsv`、`chr_map.tsv` 或 QC，并保留原因。
+3. 严格染色体模式遇到 `no_chromosome_sequences` 时先显示候选序列和证据；
+   用户确认碎片化后改用 `--sequence-mode adaptive`。
+4. 人工裁决绑定 QC 版本和 SHA-256；预处理重跑后重新确认。
+5. Ks 在用户要求时通过 `WGDI_KS=true` 或 Windows `-WithKs` 启用。
+6. 输入指纹（路径、字节数、SHA-256）保存在每个物种的 `qc.json`。
+7. 调整项目体积时使用 `run --keep-all`、`prune --all-snapshots` 和
+   `prune --compat-links`，让索引同步更新。
 
-## 测试与发布检查
+## 参考资料
 
-```bash
-cd /path/to/plant-wgdi-preprocess/pipeline/code
-python3 -m pytest -q
-python3 -m ruff check src tests tools ../discover.py
-python3 -m mypy src
-```
-
-当前测试数为 259。Shell 入口还应通过 `bash -n`；Windows 总控应通过
-PowerShell parser 或 `-DryRun`。完整发布门禁见
-[`pipeline/VALIDATION.md`](pipeline/VALIDATION.md)。
-
-## 交接
-
-- 流程范围与步骤映射：[`pipeline/code/docs/WORKFLOW.md`](pipeline/code/docs/WORKFLOW.md)
-- 快速上手：[`pipeline/QUICKSTART.md`](pipeline/QUICKSTART.md)
-- 用户主页：[`README.md`](README.md)
-- WGDI 启动器：[`pipeline/bin/wgdi`](pipeline/bin/wgdi)
-- 配置生成器：[`pipeline/code/tools/generate_wgdi_configs.py`](pipeline/code/tools/generate_wgdi_configs.py)
-- WGDI 执行器：[`pipeline/3run_wgdi.sh`](pipeline/3run_wgdi.sh)
+- 新机器、安装和故障排查：
+  [`pipeline/QUICKSTART.md`](pipeline/QUICKSTART.md)
+- 实验室步骤映射：
+  [`pipeline/code/docs/WORKFLOW.md`](pipeline/code/docs/WORKFLOW.md)
+- 输入格式与异常处理：
+  [`pipeline/code/docs/data-validation.md`](pipeline/code/docs/data-validation.md)
+- 发布门禁与验证回执：
+  [`pipeline/VALIDATION.md`](pipeline/VALIDATION.md)
+- WGDI 启动器：
+  [`pipeline/bin/wgdi`](pipeline/bin/wgdi)
