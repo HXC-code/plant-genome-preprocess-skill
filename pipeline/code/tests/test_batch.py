@@ -90,7 +90,11 @@ def test_batch_prepare_run_validate(tmp_path: Path) -> None:
         status,
         expected_count=1,
         batch_tag="test",
-        pipeline_options=None,
+        pipeline_options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
+        ),
     )
     assert result.candidates == ("7",)
     assert result.prepared_files >= 4
@@ -193,7 +197,8 @@ def test_batch_auto_converts_gtf_extracts_fastas_and_runs(tmp_path: Path) -> Non
         batch_tag="gtf-auto",
         pipeline_options=PipelineOptions(
             project_root=project,
-            min_genes_per_sequence=1,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
         ),
         require_compat_links=False,
     )
@@ -232,6 +237,8 @@ def test_legacy_conversion_folder_scan_and_finalize(tmp_path: Path) -> None:
         status,
         downloads_root=downloads,
         overwrite=False,
+        min_genes_per_sequence=0,
+        min_length_bp_per_sequence=0,
     )
     assert len(results) == 1
     assert results[0]["status"] == "OK"

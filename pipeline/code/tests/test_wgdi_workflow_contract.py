@@ -304,12 +304,11 @@ def _homology_workspace(tmp_path: Path) -> tuple[Path, Path]:
     project = tmp_path / "homology"
     project.mkdir()
     for code, ready in (("Rdy", "yes"), ("Not", "no"), ("Mar", "marginal"), ("Unsig", "yes")):
-        species = project / code
-        species.mkdir()
+        species = project / "wgdi_input" / code
+        species.mkdir(parents=True)
         for suffix in (".pep", ".cds", ".new.gff", ".lens"):
             (species / f"{code}{suffix}").write_text("x\n", encoding="utf-8")
-        qc_dir = project / "analysis_v2" / code
-        qc_dir.mkdir(parents=True)
+        qc_dir = species
         (qc_dir / f"{code}.qc.json").write_text(
             json.dumps(
                 {
@@ -321,8 +320,8 @@ def _homology_workspace(tmp_path: Path) -> tuple[Path, Path]:
             encoding="utf-8",
         )
     # A species with the four-piece set but no readiness record at all.
-    unknown = project / "Unk"
-    unknown.mkdir()
+    unknown = project / "wgdi_input" / "Unk"
+    unknown.mkdir(parents=True)
     for suffix in (".pep", ".cds", ".new.gff", ".lens"):
         (unknown / f"Unk{suffix}").write_text("x\n", encoding="utf-8")
     # Infrastructure directories must never be scanned as species.
@@ -357,6 +356,7 @@ def test_homology_readiness_gate_executes(tmp_path: Path) -> None:
         **os.environ,
         "DIAMOND": str(fake_diamond),
         "HOMOLOGY_ENGINE": "diamond",
+        "PGCI_CODE_SRC": str(WORKFLOW_ROOT / "code" / "src"),
         "PYTHONIOENCODING": "utf-8",
     }
     result = subprocess.run(
@@ -406,6 +406,7 @@ def test_homology_adjudication_gate_executes(tmp_path: Path) -> None:
         "DIAMOND": str(fake_diamond),
         "HOMOLOGY_ENGINE": "diamond",
         "HOMOLOGY_REQUIRE_ADJUDICATION": "true",
+        "PGCI_CODE_SRC": str(WORKFLOW_ROOT / "code" / "src"),
         "PYTHON": sys.executable,
         "PYTHONIOENCODING": "utf-8",
     }

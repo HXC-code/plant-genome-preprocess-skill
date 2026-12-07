@@ -95,7 +95,8 @@ def test_end_to_end_run_from_flat_data(tmp_path: Path) -> None:
         flat,
         options=PipelineOptions(
             project_root=flat,
-            min_genes_per_sequence=1,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
             min_genes_per_chromosome=0,
             sequence_mode="adaptive",
         ),

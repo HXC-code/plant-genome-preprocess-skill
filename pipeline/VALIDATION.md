@@ -33,6 +33,13 @@ the validation host. PAL2NAL is installed separately from its official source
 with `python code/tools/install_pal2nal.py`; the release archive does not
 redistribute the historical v14 archive.
 
+For v3.10.0, source validation additionally covers strict length-or-gene
+selection, coverage readiness and truncation, CDS phase trimming,
+complete-CDS rejection, content sniffing, optional gffread mapping/ORF gates,
+tool discovery and plot-label rendering rules. The unchanged WGDI execution
+path is carried forward from the v3.9.0 receipt and is not claimed as a new
+biological rerun.
+
 ## Local checks
 
 From `code/`:
@@ -53,7 +60,7 @@ Build and inspect a source release:
 
 ```powershell
 python code/tools/build_release_package.py `
-  --output dist/plant-genome-preprocess-v3.9.0.zip
+  --output dist/plant-genome-preprocess-v3.10.0.zip
 ```
 
 The ZIP includes its own `PACKAGE_SHA256.tsv`; the build command prints the

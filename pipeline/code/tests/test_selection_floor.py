@@ -9,7 +9,7 @@ from pgci_preprocess.selection import select_analysis_sequences
 def _region(seqid: str, *, primary: bool = False) -> Region:
     return Region(
         seqid=seqid,
-        length=1_000_000,
+        length=20_000_000,
         genome_type="genomic",
         chromosome="1" if primary else "",
         taxon_id="",
@@ -32,7 +32,7 @@ def test_floor_drops_small_chromosomes_and_recomputes() -> None:
     assert sel.keep == {"chr1", "chr2"}
     assert sel.below_floor == {"scaf"}
     assert sel.selected_genes == 800
-    assert sel.mode == "primary_chromosome"
+    assert sel.mode == "length_or_gene_threshold"
     assert sel.ready == "yes"
 
 

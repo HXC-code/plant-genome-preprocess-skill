@@ -11,7 +11,7 @@ cd code
 python -m pgci_preprocess --version
 ```
 
-输出 `pgci_preprocess 3.9.0` 表示本地环境已就绪。
+输出 `pgci_preprocess 3.10.0` 表示本地环境已就绪。
 
 ### 换电脑后第一步：扫描本机路径
 
@@ -185,8 +185,8 @@ python -m pgci_preprocess run --project-root D:\plant_project
 python -m pgci_preprocess run --project-root D:\plant_project --sequence-mode adaptive
 ```
 
-代表转录本按 SOP 规则选择：**CDS 最长优先，等长按稳定转录本 ID 字典序**，
-不以蛋白长度或出现顺序为依据。
+代表转录本按 SOP 规则选择：**蛋白最长优先；蛋白等长时取 CDS 最长；仍等长时
+按稳定转录本 ID 字典序**，不以文件出现顺序为依据。
 
 处理单个物种：
 

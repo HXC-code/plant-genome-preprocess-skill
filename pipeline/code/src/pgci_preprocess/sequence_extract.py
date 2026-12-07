@@ -45,6 +45,7 @@ class _Segment:
     start: int
     end: int
     strand: str
+    phase: int
     transcript_id: str
     protein_id: str
     translation_table: int
@@ -86,13 +87,16 @@ def _read_segments(
                     f"{gff_path.name}:{line_number}: invalid CDS interval {start}-{end}"
                 )
             if strand not in {"+", "-"}:
-                raise SequenceExtractionError(
-                    f"{gff_path.name}:{line_number}: invalid CDS strand {strand!r}"
-                )
+                # A published annotation can contain a small fraction of CDS
+                # rows with strand ``.``.  Orientation is required to splice,
+                # so skip those rows and keep the otherwise usable annotation.
+                counts["cds_strand_unknown"] += 1
+                continue
             if phase_text not in {"", ".", "0", "1", "2"}:
                 raise SequenceExtractionError(
                     f"{gff_path.name}:{line_number}: invalid CDS phase {phase_text!r}"
                 )
+            phase = 0 if phase_text in {"", "."} else int(phase_text)
             attributes = parse_attributes(attr_text)
             raw_table = attributes.get("transl_table", "").strip() or "1"
             try:
@@ -138,6 +142,7 @@ def _read_segments(
                         start=start,
                         end=end,
                         strand=strand,
+                        phase=phase,
                         transcript_id=parent,
                         protein_id=protein_id,
                         translation_table=translation_table,
@@ -258,12 +263,28 @@ def extract_cds_pep_from_gff(
                 raise SequenceExtractionError(
                     f"transcript {transcript_id!r} CDS segments mix transl_table values"
                 )
-            cds = "".join(
-                sequence[item.start - 1 : item.end]
-                for item in transcript_segments
+            strand = next(iter(strands))
+            # Splice in transcription order and trim the phase from the
+            # 5'-most segment.  On the minus strand the 5' end is ``end``;
+            # reverse-complementing each segment before joining handles that.
+            ordered_segments = sorted(
+                transcript_segments,
+                key=lambda item: item.start if strand == "+" else -item.start,
             )
-            if next(iter(strands)) == "-":
-                cds = _reverse_complement(cds)
+            pieces: list[str] = []
+            for index, item in enumerate(ordered_segments):
+                piece = sequence[item.start - 1 : item.end]
+                if strand == "-":
+                    piece = _reverse_complement(piece)
+                if index == 0 and item.phase:
+                    if item.phase >= len(piece):
+                        counts["cds_shorter_than_phase"] += 1
+                        piece = ""
+                    else:
+                        piece = piece[item.phase :]
+                        counts["cds_trimmed_partial_phase"] += 1
+                pieces.append(piece)
+            cds = "".join(pieces)
             if not cds:
                 counts["empty_cds"] += 1
                 continue
@@ -371,6 +392,7 @@ def extract_cds_pep_from_gff(
         ("internal_stop", "CDS records skipped because of an internal stop codon"),
         ("empty_cds", "empty CDS records skipped"),
         ("empty_translation", "empty translations skipped"),
+        ("cds_strand_unknown", "CDS rows skipped because strand was unknown"),
     ):
         if counts[reason]:
             warnings.append(f"{label}: {counts[reason]}")

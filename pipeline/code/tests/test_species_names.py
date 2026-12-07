@@ -48,7 +48,11 @@ def test_discovery_outputs_and_index_use_abbreviations(tmp_path: Path) -> None:
 
     results = run_project(
         project,
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
+        ),
     )
     assert {str(item["code"]) for item in results} == {"Adi", "Aes", "Alb", "Act"}
     assert (project / "wgdi_input" / "Adi" / "Adi.qc.json").is_file()
@@ -68,7 +72,11 @@ def test_species_selectors_accept_abbreviation_and_legacy_code(tmp_path: Path) -
     results = run_project(
         project,
         show_ids={"s2", "Alb"},
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
+        ),
     )
     assert {str(item["show_id"]) for item in results} == {"2", "3"}
     assert {str(item["code"]) for item in results} == {"Aes", "Alb"}
@@ -81,14 +89,22 @@ def test_legacy_s_outputs_are_reused_but_index_and_compat_links_use_abbreviation
     project = paths["project"]
     run_project(
         project,
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
+        ),
     )
     assert (project / "wgdi_input" / "s1" / "s1.qc.json").is_file()
 
     _write_test_mapping(project)
     results = run_project(
         project,
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
+        ),
     )
     by_show = {str(item["show_id"]): item for item in results}
     assert by_show["1"]["status"] == "SKIPPED"
@@ -112,7 +128,11 @@ def test_metadata_migration_updates_codes_without_rewriting_artifacts(
     project = build_multiformat_project(tmp_path)["project"]
     run_project(
         project,
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
+        ),
     )
     _write_test_mapping(project)
 

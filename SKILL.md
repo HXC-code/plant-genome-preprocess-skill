@@ -109,6 +109,12 @@ python3 -m pgci_preprocess run --sequence-mode adaptive
 `adaptive` 用于用户确认过的碎片化组装。替换有效结果时增加 `--overwrite`；保留
 筛选前快照时增加 `--keep-all`。
 
+序列进入 WGDI 的硬条件是**长度 > 10 Mb（严格大于）或代表基因数 > 500
+（严格大于）**，器官序列始终排除。`--sequence-mode` 可以进一步限制为染色体，
+但任何模式都不能重新带回两项都不达标的序列。`--coverage` 决定
+`wgdi_ready=yes` 的最低基因保留率；`eligible_sequences`、`kept_sequences` 和
+`truncated` 记录在 QC 中。WGD/Ks 项目通常增加 `--require-complete-cds`。
+
 查看并确认候选序列：
 
 ```bash
@@ -148,6 +154,38 @@ wgdi_input/<Abbr>/<Abbr>.lens
 表示例选择、序列过滤和交付格式发生变化时，先读取
 [`pipeline/code/docs/WORKFLOW.md`](pipeline/code/docs/WORKFLOW.md) 和
 [`pipeline/VALIDATION.md`](pipeline/VALIDATION.md)。
+
+## 可选工具与输入诊断
+
+预处理不要求外部二进制。先运行：
+
+```bash
+python3 -m pgci_preprocess toolchain --json
+```
+
+`gffread` 只作为 genome+GFF 的第二后端。`prepare` / `batch` 使用
+`--extract-backend auto|python|gffread`；`auto` 先运行内置提取器，失败后才尝试
+gffread。gffread 输出必须同时通过 95% 蛋白 ID 映射和 95% ORF 自洽闸门，否则
+不能写入四件套。
+
+发现可疑扩展名：
+
+```bash
+python3 -m pgci_preprocess misnamed-data --root <DATA_ROOT>
+python3 -m pgci_preprocess misnamed-data --root <DATA_ROOT> --fix
+```
+
+内容决定文件类型，后缀只是提示。`--fix` 只改名明确追加了 `.txt` 的文件。
+
+注释格式转换：
+
+```bash
+python3 -m pgci_preprocess gffread-format \
+  --input annotation.gff3 --output annotation.gtf --target gtf
+```
+
+点图轴标签使用 `O. sativa` 这种“属名缩写 + 种加词”形式；BLAST、ICL、Ks 文件名
+仍使用物种缩写。
 
 ## 步骤 3：DIAMOND/BLAST 同源比对
 
@@ -241,7 +279,8 @@ powershell -ExecutionPolicy Bypass -File <skill>\pipeline\run_all_pipeline.ps1 -
 
 ## 工作规则
 
-1. 代表转录本按“CDS 长度最长优先，等长时按稳定转录本 ID 字典序”选择。
+1. 代表转录本按“蛋白长度最长优先，其次 CDS 最长，最后按稳定转录本 ID
+   字典序”选择。
 2. 每项筛选写入 `removed_list.tsv`、`chr_map.tsv` 或 QC，并保留原因。
 3. 严格染色体模式遇到 `no_chromosome_sequences` 时先显示候选序列和证据；
    用户确认碎片化后改用 `--sequence-mode adaptive`。
@@ -250,6 +289,10 @@ powershell -ExecutionPolicy Bypass -File <skill>\pipeline\run_all_pipeline.ps1 -
 6. 输入指纹（路径、字节数、SHA-256）保存在每个物种的 `qc.json`。
 7. 调整项目体积时使用 `run --keep-all`、`prune --all-snapshots` 和
    `prune --compat-links`，让索引同步更新。
+8. CDS 拼接必须应用 GFF phase；未知 strand 只计数跳过，不中止整份注释。
+9. 只有在明确审计碎片化组装时才把基因数阈值设为 0；默认保持 500。
+10. 需要纯染色体级点图时使用 `--exclude-scaffolds`。注释中的染色体标记优先于
+    序列名称；整份组装没有任何染色体标记时不得据此删空。
 
 ## 参考资料
 

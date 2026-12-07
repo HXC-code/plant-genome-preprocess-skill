@@ -11,7 +11,7 @@ else
     # Copied standalone (tests, fixtures): the script sits at the project root.
     PGCI_SKILL_DIR="$script_dir"
     PGCI_PROJECT_ROOT="$script_dir"
-    PGCI_CODE_SRC="$script_dir/code/src"
+    PGCI_CODE_SRC="${PGCI_CODE_SRC:-$script_dir/code/src}"
     export PGCI_SKILL_DIR PGCI_PROJECT_ROOT PGCI_CODE_SRC
 
     pgci_to_windows_path() {

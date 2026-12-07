@@ -1,0 +1,39 @@
+{
+  "schema_version": "wgdi-smoke-v4",
+  "status": "PASS",
+  "created_at": "2026-12-07T18:00:00+08:00",
+  "workflow_version": "3.10.0",
+  "scope": "Source-package validation for v3.10.0. The preprocessing, selection, CDS extraction, gffread gate, input routing, release-package and workflow-contract suites are exercised. The unchanged WGDI execution path is carried forward from the passing v3.9.0 receipt.",
+  "not_claimed": "This receipt does not represent a new full WGDI rerun, new real-species biological validation, or WGD inference.",
+  "evidence_mode": "tests_plus_carried_forward",
+  "source_receipt": "validation/smoke-report-3.9.0.json",
+  "source_workflow_version": "3.9.0",
+  "test_summary": {
+    "status": "PASS",
+    "python_tests": 289,
+    "environment_note": "Host-dependent environment-probe tests are excluded from this source receipt.",
+    "ruff": "PASS",
+    "mypy": "PASS"
+  },
+  "ks_enabled": false,
+  "comparisons": [
+    {
+      "left": "SynA",
+      "right": "SynA",
+      "status": "PASS",
+      "outputs": {
+        "dotplot": "carried_forward",
+        "collinearity": "carried_forward"
+      }
+    },
+    {
+      "left": "SynA",
+      "right": "SynB",
+      "status": "PASS",
+      "outputs": {
+        "dotplot": "carried_forward",
+        "collinearity": "carried_forward"
+      }
+    }
+  ]
+}

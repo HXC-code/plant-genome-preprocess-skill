@@ -27,10 +27,20 @@ from pgci_preprocess.species_names import (
     resolve_species_code,
 )
 
-GFF_RE = re.compile(r"\.gff3?(\.(?:gz|bz2|xz|zip))?$", re.IGNORECASE)
+GFF_RE = re.compile(
+    r"\.gff3?(\.(?:gz|bz2|xz|zip)|\.[Tt][Xx][Tt])?$",
+    re.IGNORECASE,
+)
 COMPRESSION_RE = r"(?:\.(?:gz|bz2|xz|zip))?"
-CDS_RE = re.compile(rf"\.(?:fa|fasta|fna|cds){COMPRESSION_RE}$", re.IGNORECASE)
-PEP_RE = re.compile(rf"\.(?:fa|fasta|faa|pep){COMPRESSION_RE}$", re.IGNORECASE)
+TXT_TAIL = r"(?:\.txt)?"
+CDS_RE = re.compile(
+    rf"\.(?:fa|fasta|fna|cds){COMPRESSION_RE}{TXT_TAIL}$",
+    re.IGNORECASE,
+)
+PEP_RE = re.compile(
+    rf"\.(?:fa|fasta|faa|pep){COMPRESSION_RE}{TXT_TAIL}$",
+    re.IGNORECASE,
+)
 ALTERNATE_PARTS = {"alt_annotation", "manual_annotation"}
 
 
@@ -179,7 +189,8 @@ def run_legacy_conversion(
     gff_format: str = "auto",
     protein_normalization: str = "auto",
     accession_policy: str = "legacy",
-    min_genes_per_sequence: int = 50,
+    min_genes_per_sequence: int = 500,
+    min_length_bp_per_sequence: int = 10_000_000,
     target_gene_coverage: float = 0.90,
     max_sequences: int = 200,
 ) -> list[dict[str, object]]:
@@ -207,6 +218,7 @@ def run_legacy_conversion(
         protein_normalization=protein_normalization,
         accession_policy=accession_policy,
         min_genes_per_sequence=min_genes_per_sequence,
+        min_length_bp_per_sequence=min_length_bp_per_sequence,
         target_gene_coverage=target_gene_coverage,
         max_sequences=max_sequences,
     )

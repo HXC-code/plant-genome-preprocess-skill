@@ -49,7 +49,11 @@ def test_run_multiformat_project(tmp_path: Path) -> None:
     project = build_multiformat_project(tmp_path)["project"]
     results = run_project(
         project,
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
+        ),
     )
     by_code = {str(result["code"]): result for result in results}
     assert set(by_code) == {"s1", "s2", "s3", "s4"}
@@ -123,7 +127,11 @@ def test_normalize_gff_expands_transcript_only(tmp_path: Path) -> None:
     run = run_project(
         project,
         show_ids={"2"},
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
+        ),
     )
     assert run[0]["status"] == "OK"
     assert run[0]["n_representative_genes"] == 2
@@ -140,13 +148,38 @@ def test_cli_and_legacy_wrapper_are_equivalent(tmp_path: Path) -> None:
 
     direct_results = run_project(
         direct,
-        options=PipelineOptions(project_root=direct, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=direct,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
+        ),
     )
     assert all(result["status"] == "OK" for result in direct_results)
 
-    cli_result = _run_cli(cli, "--min-genes-per-sequence", "1", "--min-genes-per-chromosome", "0", "--sequence-mode", "adaptive")
+    cli_result = _run_cli(
+        cli,
+        "--min-genes-per-sequence",
+        "0",
+        "--min-length-bp-per-sequence",
+        "0",
+        "--min-genes-per-chromosome",
+        "0",
+        "--sequence-mode",
+        "adaptive",
+    )
     assert cli_result.returncode == 0, cli_result.stderr
-    wrapper_result = _run_cli(wrapper, "--min-genes-per-sequence", "1", "--min-genes-per-chromosome", "0", "--sequence-mode", "adaptive", module=False)
+    wrapper_result = _run_cli(
+        wrapper,
+        "--min-genes-per-sequence",
+        "0",
+        "--min-length-bp-per-sequence",
+        "0",
+        "--min-genes-per-chromosome",
+        "0",
+        "--sequence-mode",
+        "adaptive",
+        module=False,
+    )
     assert wrapper_result.returncode == 0, wrapper_result.stderr
 
     for code in ("s1", "s2", "s3", "s4"):
@@ -194,7 +227,8 @@ def test_cli_default_chromosomes_mode_fails_closed_without_chromosome_evidence(
     project = build_multiformat_project(tmp_path)["project"]
     strict = _run_cli(
         project,
-        "--min-genes-per-sequence", "1",
+        "--min-genes-per-sequence", "0",
+        "--min-length-bp-per-sequence", "0",
         "--min-genes-per-chromosome", "0",
     )
     assert strict.returncode == 1
@@ -205,7 +239,8 @@ def test_cli_default_chromosomes_mode_fails_closed_without_chromosome_evidence(
 
     adaptive = _run_cli(
         project,
-        "--min-genes-per-sequence", "1",
+        "--min-genes-per-sequence", "0",
+        "--min-length-bp-per-sequence", "0",
         "--min-genes-per-chromosome", "0",
         "--sequence-mode", "adaptive",
     )
@@ -303,7 +338,12 @@ def test_synthetic_regions_yield_to_authoritative_genome_lengths(tmp_path: Path)
         writer.writerows(rows)
 
     results = run_project(
-        project, options=PipelineOptions(project_root=project, min_genes_per_sequence=1)
+        project,
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
+        ),
     )
     assert all(r["status"] == "OK" for r in results), results
 

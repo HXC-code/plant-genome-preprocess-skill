@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.10.0 — 2026-12-07
+
+- 序列过滤改为严格 OR 规则：长度 > 10 Mb 或代表基因数 > 500；上游染色体模式、
+  基因数下限和人工裁决继续保留。
+- `target_coverage` 成为 readiness 硬门槛，并新增 `eligible_sequences`、
+  `kept_sequences` 和 `truncated` 可观测字段。
+- CDS 拼接使用 GFF `phase`，未知 strand 改为计数跳过；新增
+  `--require-complete-cds`。
+- 新增可选 `gffread` 提取后端、工具发现、内容嗅探和点图物种标签模块。
+- 代表转录本改为最长蛋白优先；新增 `--exclude-scaffolds`，以注释染色体标记
+  为主、scaffold 命名为辅。
+- 新增 `toolchain`、`gffread-format` 和 `misnamed-data` CLI。
+- 重写公开 README，补充默认值、风险边界、验收和故障排查。
+
 ## 3.9.0 — 2026-12-01
 
 - 发布跨机器数据扫描和项目路径指针：`discover` 识别数据、序列模式、解释器和外部工具。

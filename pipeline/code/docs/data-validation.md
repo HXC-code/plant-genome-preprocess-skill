@@ -33,6 +33,19 @@ This runs:
 → data-validation-report.tsv
 ```
 
+Preprocessing uses a strict OR rule: a non-organelle sequence is eligible only
+when its length is greater than 10,000,000 bp or its representative gene count
+is greater than 500. The sequence mode can narrow this set to primary
+chromosomes, but cannot re-admit a sequence that fails both tests. The default
+`--coverage 0.90` is the retention bar for `wgdi_ready=yes`; QC records
+`eligible_sequences`, `kept_sequences` and `truncated`.
+
+CDS derivation applies GFF phase to the 5'-most segment and skips CDS rows with
+unknown strand after counting them. `--require-complete-cds` additionally
+requires a start codon and terminal stop codon. File discovery is content-led;
+use `misnamed-data` to report data stored under a misleading `.txt`/`.md`
+suffix.
+
 ## Existing output validation
 
 ```powershell

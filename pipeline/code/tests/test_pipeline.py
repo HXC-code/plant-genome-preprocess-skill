@@ -464,8 +464,13 @@ def test_pipeline_options_default_to_no_overwrite(tmp_path: Path) -> None:
 
 def test_run_project_default_options_preserve_existing_output(tmp_path: Path) -> None:
     project, _ = _make_project(tmp_path)
-    assert run_project(project, show_ids={"1"})[0]["status"] == "OK"
-    assert run_project(project, show_ids={"1"})[0]["status"] == "SKIPPED"
+    options = PipelineOptions(
+        project_root=project,
+        min_genes_per_sequence=0,
+        min_length_bp_per_sequence=0,
+    )
+    assert run_project(project, show_ids={"1"}, options=options)[0]["status"] == "OK"
+    assert run_project(project, show_ids={"1"}, options=options)[0]["status"] == "SKIPPED"
 
 
 def test_organelle_only_annotation_has_a_distinct_failure_reason(tmp_path: Path) -> None:

@@ -24,7 +24,13 @@ from pgci_preprocess.input_router import (
 from pgci_preprocess.project_paths import downloads_root, output_root
 from pgci_preprocess.sequence_extract import (
     SequenceExtractionError,
+    SequenceExtractionResult,
     extract_cds_pep_from_gff,
+)
+from pgci_preprocess.gffread_extract import (
+    GffreadError,
+    GffreadResult,
+    extract_with_gffread,
 )
 from pgci_preprocess.species_names import (
     legacy_species_code,
@@ -282,6 +288,8 @@ def _reuse_or_extract(
     cds_path: Path,
     pep_path: Path,
     manifest_path: Path,
+    *,
+    extract_backend: str = "auto",
 ) -> dict[str, int]:
     if cds_path.exists() or pep_path.exists() or manifest_path.exists():
         if not manifest_path.is_file():
@@ -317,12 +325,37 @@ def _reuse_or_extract(
                 )
         return dict(manifest.get("counts") or {})
 
-    try:
-        extracted = extract_cds_pep_from_gff(genome, gff, cds_path, pep_path)
-    except SequenceExtractionError as exc:
-        raise BatchPreparationError(str(exc)) from exc
+    if extract_backend not in {"auto", "python", "gffread"}:
+        raise BatchPreparationError(
+            f"unknown extract backend: {extract_backend!r}"
+        )
+    order = ("python", "gffread") if extract_backend == "auto" else (extract_backend,)
+    recovered: list[str] = []
+    extracted: SequenceExtractionResult | GffreadResult | None = None
+    extractor = ""
+    for engine in order:
+        try:
+            if engine == "python":
+                extracted = extract_cds_pep_from_gff(
+                    genome, gff, cds_path, pep_path
+                )
+                extractor = "pgci_preprocess.sequence_extract"
+            else:
+                extracted = extract_with_gffread(
+                    genome, gff, cds_path, pep_path
+                )
+                extractor = "pgci_preprocess.gffread_extract"
+            break
+        except (SequenceExtractionError, GffreadError) as exc:
+            recovered.append(f"{engine}: {exc}")
+            for path in (cds_path, pep_path):
+                path.unlink(missing_ok=True)
+    if extracted is None:
+        raise BatchPreparationError("; ".join(recovered))
     manifest = {
-        "extractor": "pgci_preprocess.sequence_extract",
+        "extractor": extractor,
+        "extract_backend": extract_backend,
+        "recovered_errors": recovered,
         "sources": {
             "genome": {
                 "path": str(genome.resolve()),
@@ -433,6 +466,7 @@ def prepare_batch(
     dry_run: bool = False,
     batch_tag: str = "current",
     species_names_path: Path | str | None = None,
+    extract_backend: str = "auto",
 ) -> BatchPreparationResult:
     project_root = Path(project_root).resolve()
     source_status = Path(source_status).resolve()
@@ -723,6 +757,7 @@ def prepare_batch(
                         cds_target,
                         pep_target,
                         extraction_manifest,
+                        extract_backend=extract_backend,
                     )
                 except BatchPreparationError as exc:
                     raise BatchPreparationError(

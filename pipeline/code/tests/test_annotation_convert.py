@@ -113,7 +113,8 @@ def _run_species(output_dir: Path, prefix: str, project: Path, genome_name: str)
         species,
         PipelineOptions(
             project_root=project,
-            min_genes_per_sequence=1,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
             accession_policy="legacy",
             overwrite=False,
         ),
@@ -173,7 +174,8 @@ def test_raw_gtf_run_failure_names_the_conversion_route(tmp_path: Path) -> None:
         species,
         PipelineOptions(
             project_root=tmp_path / "project",
-            min_genes_per_sequence=1,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
             accession_policy="legacy",
         ),
     )

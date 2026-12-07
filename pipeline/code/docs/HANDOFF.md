@@ -12,8 +12,8 @@ disclosed before analysis.
 | Preprocess only | `python -m pgci_preprocess run` then `validate` | WGDI-ready pep/CDS/GFF/lens plus QC, chromosome_map/removed_list/qc_record |
 | Full comparison | `run_homology.sh`, `2gen_wgdi_conf.sh`, `3run_wgdi.sh` | Pairwise homology, dotplots and collinearity blocks; Ks evidence only with `WGDI_KS=true` |
 
-SOP rules enforced by the engine: representative transcript = longest CDS,
-ties by stable transcript ID (never protein length or file order); CLI sequence
+SOP rules enforced by the engine: representative transcript = longest protein,
+then longest CDS, then stable transcript ID (never file order); CLI sequence
 selection defaults to `chromosomes` (fail-closed `no_chromosome_sequences`
 without chromosome evidence; `--sequence-mode adaptive` is the escape hatch);
 Ks stages are opt-in because upstream blockinfo/correspondence consume Ks

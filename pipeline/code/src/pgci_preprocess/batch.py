@@ -65,6 +65,7 @@ def run_batch(
     validate_expected_count: int | None = None,
     require_compat_links: bool = False,
     species_names_path: Path | str | None = None,
+    extract_backend: str = "auto",
 ) -> BatchResult:
     project_root = Path(project_root).resolve()
     options = pipeline_options or PipelineOptions(
@@ -90,6 +91,7 @@ def run_batch(
                 dry_run=False,
                 batch_tag=batch_tag,
                 species_names_path=species_names_path,
+                extract_backend=extract_backend,
             )
         except BatchPreparationError as exc:
             result.skipped_prepare_reason = str(exc)
@@ -104,6 +106,7 @@ def run_batch(
                 dry_run=True,
                 batch_tag=batch_tag,
                 species_names_path=species_names_path,
+                extract_backend=extract_backend,
             )
         except BatchPreparationError as exc:
             result.skipped_prepare_reason = str(exc)

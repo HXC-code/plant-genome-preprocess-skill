@@ -91,7 +91,11 @@ def test_audit_is_read_only(tmp_path: Path) -> None:
     project = build_multiformat_project(tmp_path)["project"]
     results = run_project(
         project,
-        options=PipelineOptions(project_root=project, min_genes_per_sequence=1),
+        options=PipelineOptions(
+            project_root=project,
+            min_genes_per_sequence=0,
+            min_length_bp_per_sequence=0,
+        ),
     )
     assert all(result["status"] == "OK" for result in results)
 

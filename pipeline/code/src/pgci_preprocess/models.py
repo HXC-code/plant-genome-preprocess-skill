@@ -105,5 +105,15 @@ class SequenceSelection:
     total_genes: int
     ratio: float
     ready: str
+    #: Sequences retained by the strict length-or-gene-count rule before the
+    #: ``max_sequences`` cap.  ``len(keep) < eligible_sequences`` means the
+    #: bundle was truncated.
+    eligible_sequences: int = 0
     below_floor: set[str] = field(default_factory=set)
+    #: Scaffold-level sequences removed by ``exclude_scaffolds``.
+    excluded_scaffolds: int = 0
+
+    @property
+    def truncated(self) -> bool:
+        return len(self.keep) < self.eligible_sequences
 

@@ -2,7 +2,7 @@
 
 把本地植物基因组注释与序列整理成 WGDI 可用的四件套，并继续完成 **DIAMOND 同源比对、WGDI 点图与共线性块鉴定**。Ks 分析作为可选分支，由使用者明确开启。
 
-当前版本：**3.9.0**
+当前版本：**3.10.0**
 
 - [快速上手](QUICKSTART.md)
 - [实验室整体流程](code/docs/WORKFLOW.md)
@@ -49,7 +49,12 @@
 | **逐物种序列模式** | `run --sequence-mode from-map` 按 `sequence_mode.tsv` 分别套用严格/adaptive |
 | **配对与识别修复** | 细胞器只按整套序列比例判定；参考库不参与配对；以注释为锚点校验 seqid/ID，避免混拼两套组装 |
 
-## 3.9.0 重点变化
+## 3.10.0 重点变化
+
+- 预处理采用严格“长度 > 10 Mb 或基因数 > 500”筛选，并由 `--coverage`
+  控制 readiness。
+- CDS 拼接使用 GFF phase；可选用 `--require-complete-cds` 只保留完整模型。
+- 新增可选 gffread 后端、工具扫描、内容嗅探和点图物种标签。
 
 - 新增跨机器扫描：`discover` 自动识别数据、解释器和外部工具，并写入项目指针。
 - 第 4 步统一为 `wgdi_input/` 与 `wgdi_output/` 两目录布局，配置和结果使用项目相对路径。
@@ -75,7 +80,8 @@
 
 ## 3.7.0 重点变化
 
-- 代表转录本改为 **CDS 最长优先**；CDS 等长时按稳定 transcript ID 字典序确定。
+- 代表转录本改为 **蛋白最长优先**；蛋白等长时取 CDS 最长，再按稳定
+  transcript ID 字典序确定。
 - CLI 默认采用严格染色体模式，只保留有染色体挂载证据的序列。
 - 无染色体证据时以 `no_chromosome_sequences` 失败关闭；碎片化组装经确认后可显式使用 `--sequence-mode adaptive`。
 - Ks 分析默认关闭，通过 `WGDI_KS=true` 或 Windows `-WithKs` 开启。
@@ -287,11 +293,12 @@ wgdi_input\<Abbr>\<Abbr>.lens
 
 每个基因保留一个代表转录本：
 
-1. CDS 最长优先；
-2. CDS 等长时按稳定 transcript ID 字典序；
-3. 再按 protein ID 稳定排序。
+1. 蛋白最长优先；
+2. 蛋白等长时取 CDS 最长；
+3. CDS 等长时按稳定 transcript ID 字典序；
+4. 再按 protein ID 稳定排序。
 
-蛋白长度和文件出现顺序不参与选择，确保跨机器结果可复现。
+文件出现顺序不参与选择，确保跨机器结果可复现。
 
 ### 染色体筛选
 
@@ -575,7 +582,8 @@ python -m pgci_preprocess migrate-artifacts --project-root D:\plant_project
 
 | 版本 | 状态 | 说明 |
 | --- | --- | --- |
-| **v3.9.0** | 当前主页版本 | 跨机器扫描、两目录布局、轻量 WGDI 执行链、安装预检 |
+| **v3.10.0** | 当前主页版本 | 严格序列筛选、phase/completeness、可选 gffread、内容嗅探 |
+| **v3.9.0** | 历史版本 | 跨机器扫描、两目录布局、轻量 WGDI 执行链、安装预检 |
 | [v3.8.0](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.8.0) | 历史 Release | 目录瘦身：`.all.*` 改为可选、跨层硬链接、新增 `prune` |
 | [v3.7.0](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.7.0) | 历史 Release | 对齐整体流程第 1–4 步；CDS 优先代表转录本；严格染色体模式；Ks 可选 |
 | [v3.6.2](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.6.2) | 历史 Release | 修复非 UTF-8 Windows 控制台打印染色体清单异常 |
@@ -584,7 +592,7 @@ python -m pgci_preprocess migrate-artifacts --project-root D:\plant_project
 | [v3.5.5](https://github.com/HXC-code/plant-genome-preprocess/releases/tag/v3.5.5) | 历史 Release | 线粒体推断、readiness 和产物完整性检查 |
 
 历史 Release 保持原有 tag 与内容，不改写、不移动。当前首页、开发和后续修正以
-`main` 分支的 v3.9.0 系列为主。
+`main` 分支的 v3.10.0 系列为主。
 
 ## 测试与验证
 

@@ -18,7 +18,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 from pathlib import Path
+
+_PIPELINE_ROOT = Path(__file__).resolve().parents[2]
+_SRC = Path(__file__).resolve().parents[1] / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+from pgci_preprocess.plot_labels import label_for, load_labels  # noqa: E402
 
 INPUT_DIR = "wgdi_input"
 BLAST_DIR = "blast"
@@ -117,16 +124,20 @@ def _config_text(
     tandem: bool,
     ks_column: str,
     ks_enabled: bool,
+    labels: dict[str, str] | None = None,
 ) -> str:
     tandem_value = "true" if tandem else "false"
+    table = labels or {}
+    name1 = label_for(left, table)
+    name2 = label_for(right, table)
     core = f"""[dotplot]
 blast = {blast}
 gff1 = {gff1}
 gff2 = {gff2}
 lens1 = {lens1}
 lens2 = {lens2}
-genome1_name = {left}
-genome2_name = {right}
+genome1_name = {name1}
+genome2_name = {name2}
 multiple = 1
 score = 100
 evalue = {evalue}
@@ -196,8 +207,8 @@ savefile = {bic}
 [blockks]
 lens1 = {lens1}
 lens2 = {lens2}
-genome1_name = {left}
-genome2_name = {right}
+genome1_name = {name1}
+genome2_name = {name2}
 blockinfo = {bi}
 pvalue = 0.2
 tandem = {tandem_value}
@@ -240,6 +251,7 @@ def generate(project_root: Path, mode: str) -> int:
     root = project_root.resolve()
     mapping = read_species_map(root)
     species = list(mapping)
+    labels = load_labels(_PIPELINE_ROOT)
 
     tandem_raw = os.environ.get("WGDI_TANDEM", "false").strip().lower()
     if tandem_raw not in {"true", "false"}:
@@ -325,6 +337,7 @@ def generate(project_root: Path, mode: str) -> int:
                 tandem=tandem,
                 ks_column=ks_column,
                 ks_enabled=ks_enabled,
+                labels=labels,
             ),
             encoding="utf-8",
             newline="\n",

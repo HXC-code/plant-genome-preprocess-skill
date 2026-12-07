@@ -100,13 +100,18 @@ class PipelineOptions:
     # dual-layer projects can still pin ``clean_dirname`` explicitly.
     clean_dirname: str = ""
     analysis_dirname: str = ""
-    min_genes_per_sequence: int = 50
+    min_genes_per_sequence: int = 500
+    min_length_bp_per_sequence: int = 10_000_000
     target_gene_coverage: float = 0.90
     max_sequences: int = 200
     min_genes_per_chromosome: int = 0
     # Core API default stays neutral (adaptive); the CLI/SOP default is
     # "chromosomes" (strict chromosome-mounted selection, fail-closed).
     sequence_mode: str = "adaptive"
+    #: Require a start codon and terminal stop codon for every accepted model.
+    require_complete_cds: bool = False
+    #: Drop scaffold/contig-level sequences before plotting and WGDI output.
+    exclude_scaffolds: bool = False
     # The pre-filtering ``.all.*`` snapshot is not read downstream and doubled
     # bundle directory. Opt in per run with ``--keep-all``.
     write_all_sequences: bool = False
@@ -705,6 +710,10 @@ def _skipped_result(
         "sequence_mode": selection.get("mode", ""),
         "retain_ratio": selection.get("ratio", ""),
         "wgdi_ready": selection.get("wgdi_ready", ""),
+        "eligible_sequences": selection.get("eligible_sequences", ""),
+        "kept_sequences": selection.get("kept_sequences", ""),
+        "truncated": selection.get("truncated", ""),
+        "excluded_scaffolds": selection.get("excluded_scaffolds", ""),
         "rejection_counts": qc.get("rejection_counts") or {},
         "nuclear_taxa": ",".join(str(item) for item in nuclear_taxa),
         "n_anomalies": len(anomalies),
@@ -1112,6 +1121,28 @@ def _process_species_into(
             )
             reason_counts[check.reason] += 1
             continue
+        if options.require_complete_cds:
+            translated = check.translated or ""
+            if not translated.startswith("M"):
+                _add_rejection(
+                    rejected,
+                    "transcript",
+                    transcript_id,
+                    "cds_missing_start_codon",
+                    protein_id,
+                )
+                reason_counts["cds_missing_start_codon"] += 1
+                continue
+            if not translated.endswith("*"):
+                _add_rejection(
+                    rejected,
+                    "transcript",
+                    transcript_id,
+                    "cds_missing_stop_codon",
+                    protein_id,
+                )
+                reason_counts["cds_missing_stop_codon"] += 1
+                continue
         if (
             transcript.start < 1
             or transcript.end < transcript.start
@@ -1210,8 +1241,16 @@ def _process_species_into(
         options.max_sequences,
         options.min_genes_per_chromosome,
         sequence_mode=options.sequence_mode,
+        min_length_bp=options.min_length_bp_per_sequence,
+        exclude_scaffolds=options.exclude_scaffolds,
     )
     if not sequence_selection.keep:
+        if sequence_selection.excluded_scaffolds:
+            raise PipelineFailure(
+                "empty_wgdi_sequence_set",
+                f"scaffold_filter_removed={sequence_selection.excluded_scaffolds}; "
+                "this assembly has no chromosome-level sequence",
+            )
         raise PipelineFailure(
             "no_chromosome_sequences"
             if options.sequence_mode == "chromosomes"
@@ -1569,9 +1608,16 @@ def _process_species_into(
             "ratio": sequence_selection.ratio,
             "wgdi_ready": sequence_selection.ready,
             "min_genes_per_sequence": options.min_genes_per_sequence,
+            "min_length_bp_per_sequence": options.min_length_bp_per_sequence,
             "target_gene_coverage": options.target_gene_coverage,
             "max_sequences": options.max_sequences,
             "min_genes_per_chromosome": options.min_genes_per_chromosome,
+            "eligible_sequences": sequence_selection.eligible_sequences,
+            "kept_sequences": len(sequence_selection.keep),
+            "truncated": sequence_selection.truncated,
+            "require_complete_cds": options.require_complete_cds,
+            "excluded_scaffolds": sequence_selection.excluded_scaffolds,
+            "exclude_scaffolds": options.exclude_scaffolds,
         },
         "chromosome_summary": {
             "n_chromosomes": len(chromosome_rows),
@@ -1645,6 +1691,10 @@ def _process_species_into(
         "sequence_mode": sequence_selection.mode,
         "retain_ratio": sequence_selection.ratio,
         "wgdi_ready": sequence_selection.ready,
+        "eligible_sequences": sequence_selection.eligible_sequences,
+        "kept_sequences": len(sequence_selection.keep),
+        "truncated": sequence_selection.truncated,
+        "excluded_scaffolds": sequence_selection.excluded_scaffolds,
         "rejection_counts": dict(sorted(reason_counts.items())),
         "nuclear_taxa": ",".join(sorted(nuclear_taxa)),
         "n_anomalies": len(parsed.anomalies) + len(cds.anomalies) + len(pep.anomalies),

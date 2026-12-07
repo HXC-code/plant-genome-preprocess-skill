@@ -9,6 +9,12 @@ from pgci_preprocess.annotation_convert import (
     normalize_functional_go_table,
 )
 from pgci_preprocess.gbff_convert import convert_gbff_to_bundle
+from pgci_preprocess.gffread_extract import (
+    GffreadError,
+    GffreadResult,
+    convert_annotation as convert_annotation_with_gffread,
+    extract_with_gffread,
+)
 from pgci_preprocess.audit import AuditReport, audit_project
 from pgci_preprocess.batch import BatchResult, run_batch
 from pgci_preprocess.gff_standardize import (
@@ -25,6 +31,7 @@ from pgci_preprocess.input_router import (
 )
 from pgci_preprocess.doctor import run_doctor
 from pgci_preprocess.project_init import ProjectInitError, ProjectInitResult, init_project
+from pgci_preprocess.plot_labels import abbreviate, label_for, load_labels, slug
 from pgci_preprocess.pipeline import (
     PipelineOptions,
     discover_species,
@@ -51,6 +58,7 @@ from pgci_preprocess.species_names_migration import (
     SpeciesNameMigrationResult,
     migrate_species_names,
 )
+from pgci_preprocess.toolchain import toolchain_report
 from pgci_preprocess.validate import (
     ValidationOptions,
     ValidationReport,
@@ -65,6 +73,8 @@ __all__ = [
     "BatchResult",
     "ConversionError",
     "ConversionResult",
+    "GffreadError",
+    "GffreadResult",
     "GffStandardizationError",
     "InputRoutingError",
     "PipelineOptions",
@@ -80,14 +90,19 @@ __all__ = [
     "ValidationOptions",
     "ValidationReport",
     "audit_project",
+    "abbreviate",
     "convert_annotation",
+    "convert_annotation_with_gffread",
     "convert_gbff_to_bundle",
     "convert_gtf_to_gff3",
     "detect_conversion_format",
     "discover_species",
     "extract_cds_pep_from_gff",
+    "extract_with_gffread",
     "init_project",
     "load_format_exceptions",
+    "load_labels",
+    "label_for",
     "legacy_species_code",
     "load_species_names",
     "migrate_species_names",
@@ -101,7 +116,9 @@ __all__ = [
     "resolve_show_ids",
     "resolve_species_code",
     "standardize_transcript_only_gff",
+    "slug",
     "select_role_source",
     "validate_cds_pep",
     "validate_project",
+    "toolchain_report",
 ]

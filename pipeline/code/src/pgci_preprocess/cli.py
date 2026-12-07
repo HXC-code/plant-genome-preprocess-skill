@@ -28,6 +28,9 @@ from pgci_preprocess.naming_audit import audit_naming
 from pgci_preprocess.naming_audit import render_text as render_naming
 from pgci_preprocess.project_init import ProjectInitError, init_project
 from pgci_preprocess.pipeline import PipelineOptions, run_project
+from pgci_preprocess.misnamed import apply as apply_misnamed
+from pgci_preprocess.misnamed import scan as scan_misnamed
+from pgci_preprocess.toolchain import toolchain_report
 from pgci_preprocess.project_paths import (
     OUTPUT_DIRNAME,
     index_file,
@@ -59,6 +62,9 @@ COMMANDS = {
     "doctor",
     "normalize-gff",
     "convert-annotation",
+    "toolchain",
+    "gffread-format",
+    "misnamed-data",
     "run",
     "validate",
     "readiness",
@@ -153,6 +159,15 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--batch-tag", default="current")
     prepare.add_argument("--dry-run", action="store_true")
     prepare.add_argument(
+        "--extract-backend",
+        choices=("auto", "python", "gffread"),
+        default="auto",
+        help=(
+            "Backend for genome+GFF derivation. auto uses the built-in "
+            "Python extractor first, then gffread only if it fails."
+        ),
+    )
+    prepare.add_argument(
         "--species-names",
         type=Path,
         help="Canonical species abbreviation TSV (default: project resources).",
@@ -240,15 +255,88 @@ def build_parser() -> argparse.ArgumentParser:
     convert_annotation_parser.add_argument("--json", action="store_true", help="Print a JSON result.")
     convert_annotation_parser.set_defaults(func=_cmd_convert_annotation)
 
+    toolchain_parser = sub.add_parser(
+        "toolchain",
+        help="Report optional external tools (gffread, blastp, diamond) on this machine.",
+    )
+    toolchain_parser.add_argument(
+        "--json", action="store_true", help="Print the raw JSON report."
+    )
+    toolchain_parser.set_defaults(func=_cmd_toolchain)
+
+    gffread_parser = sub.add_parser(
+        "gffread-format",
+        help="Convert GFF3/GTF to GTF2 or BED with gffread.",
+    )
+    gffread_parser.add_argument("--input", type=Path, required=True)
+    gffread_parser.add_argument("--output", type=Path, required=True)
+    gffread_parser.add_argument(
+        "--target",
+        default="gtf",
+        choices=("gtf", "bed"),
+        help="gtf uses gffread -T; bed uses gffread --bed.",
+    )
+    gffread_parser.set_defaults(func=_cmd_gffread_format)
+
+    misnamed = sub.add_parser(
+        "misnamed-data",
+        help=(
+            "Report data files whose .txt/.md suffix lies about their content "
+            "(for example Genemodel.gff3.txt)."
+        ),
+    )
+    misnamed.add_argument("--root", type=Path, required=True)
+    misnamed.add_argument(
+        "--fix",
+        action="store_true",
+        help="Rename files whose suffix was clearly appended.",
+    )
+    misnamed.add_argument("--json", action="store_true")
+    misnamed.set_defaults(func=_cmd_misnamed_data)
+
     run = sub.add_parser(
         "run",
         help="Run one-gene-one-representative-transcript preprocessing.",
     )
     _add_project_root(run)
     run.add_argument("--species", default="", help="Comma-separated show IDs; empty means all.")
-    run.add_argument("--min-genes-per-sequence", type=int, default=50)
+    run.add_argument(
+        "--min-genes-per-sequence",
+        type=int,
+        default=500,
+        help=(
+            "Keep a sequence when its representative gene count is strictly "
+            "above this value; OR-combined with --min-length-bp-per-sequence."
+        ),
+    )
+    run.add_argument(
+        "--min-length-bp-per-sequence",
+        type=int,
+        default=10_000_000,
+        help=(
+            "Keep a sequence when its length is strictly above this value; "
+            "OR-combined with --min-genes-per-sequence."
+        ),
+    )
+    run.add_argument(
+        "--exclude-scaffolds",
+        action="store_true",
+        help=(
+            "Drop scaffold/contig-level sequences for dot plots and Ks. "
+            "Annotation chromosome markers win over names; an assembly with "
+            "no chromosome markers is not filtered to an empty set."
+        ),
+    )
     run.add_argument("--coverage", type=float, default=0.90)
     run.add_argument("--max-sequences", type=int, default=200)
+    run.add_argument(
+        "--require-complete-cds",
+        action="store_true",
+        help=(
+            "Accept only models with a start codon and a terminal stop codon. "
+            "Off by default for synteny; usually desirable for WGD/Ks work."
+        ),
+    )
     run.add_argument(
         "--keep-all",
         action="store_true",
@@ -441,6 +529,12 @@ def build_parser() -> argparse.ArgumentParser:
     batch.add_argument("--require-compat-links", action="store_true")
     batch.add_argument("--species-names", type=Path)
     batch.add_argument(
+        "--extract-backend",
+        choices=("auto", "python", "gffread"),
+        default="auto",
+        help="Backend for genome+GFF derivation in the prepare stage.",
+    )
+    batch.add_argument(
         "--sequence-mode",
         choices=("chromosomes", "adaptive"),
         default="chromosomes",
@@ -481,6 +575,8 @@ def build_parser() -> argparse.ArgumentParser:
     convert.add_argument("--gff-format", default="auto")
     convert.add_argument("--protein-normalization", default="auto", choices=["auto", "strict", "evm-dot"])
     convert.add_argument("--accession-policy", default="legacy", choices=["strict", "legacy"])
+    convert.add_argument("--min-genes-per-sequence", type=int, default=500)
+    convert.add_argument("--min-length-bp-per-sequence", type=int, default=10_000_000)
     convert.set_defaults(func=_cmd_convert)
 
     migrate_names = sub.add_parser(
@@ -625,6 +721,7 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
             dry_run=args.dry_run,
             batch_tag=args.batch_tag,
             species_names_path=args.species_names,
+            extract_backend=args.extract_backend,
         )
     except BatchPreparationError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -750,6 +847,76 @@ def _cmd_convert_annotation(args: argparse.Namespace) -> int:
     return 0 if result.complete else 1
 
 
+def _cmd_toolchain(args: argparse.Namespace) -> int:
+    report = toolchain_report(["gffread", "blastp", "makeblastdb", "diamond"])
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+    print(f"wsl_available: {str(report['wsl_available']).lower()}")
+    tools = report.get("tools")
+    tools = tools if isinstance(tools, list) else []
+    for entry in tools:
+        if entry["available"]:
+            where = f"WSL:{entry['distro']}" if entry["kind"] == "wsl" else "native"
+            print(f"PASS {entry['name']:<12}{where:<16}{entry['path']}")
+        else:
+            print(f"MISS {entry['name']:<12}{'':<16}not installed")
+    if report["missing"]:
+        print()
+        print(
+            "Missing tools are optional: preprocessing uses the built-in "
+            "Python implementations."
+        )
+    return 0
+
+
+def _cmd_gffread_format(args: argparse.Namespace) -> int:
+    from pgci_preprocess import gffread_extract
+
+    try:
+        written = gffread_extract.convert_annotation(
+            args.input, args.output, target=args.target
+        )
+    except gffread_extract.GffreadError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    print(f"wrote {written}")
+    return 0
+
+
+def _cmd_misnamed_data(args: argparse.Namespace) -> int:
+    findings = scan_misnamed(args.root)
+    renamed = apply_misnamed(findings) if args.fix else []
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "root": str(args.root),
+                    "findings": [item.as_dict() for item in findings],
+                    "renamed": [str(path) for path in renamed],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0 if not findings else 1
+    if not findings:
+        print(f"OK: no data files with a misleading suffix under {args.root}")
+        return 0
+    for item in findings:
+        marker = "FIXED" if any(p.name == item.suggested_name for p in renamed) else "MISNAMED"
+        print(f"{marker:<9}{item.size / 1e6:>9.1f} MB  {item.kind:<17} {item.path}")
+        if item.suggested_name:
+            print(f"{'':<9}{'':>9}     -> {item.suggested_name}")
+    print()
+    print(
+        f"{len(findings)} file(s) carry data under a .txt/.md name; "
+        "content sniffing still uses them, but rename them with --fix "
+        "to keep discovery predictable."
+    )
+    return 0 if renamed and len(renamed) == len(findings) else 1
+
+
 def _cmd_normalize_gff(args: argparse.Namespace) -> int:
     ids = _parse_ids(args.species)
     if not ids:
@@ -787,10 +954,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
         return PipelineOptions(
             project_root=args.project_root,
             min_genes_per_sequence=args.min_genes_per_sequence,
+            min_length_bp_per_sequence=args.min_length_bp_per_sequence,
             target_gene_coverage=args.coverage,
             max_sequences=args.max_sequences,
             min_genes_per_chromosome=args.min_genes_per_chromosome,
             sequence_mode=mode,
+            require_complete_cds=args.require_complete_cds,
+            exclude_scaffolds=args.exclude_scaffolds,
             write_all_sequences=args.keep_all,
             overwrite=args.overwrite,
             gff_format=args.gff_format,
@@ -1019,6 +1189,7 @@ def _cmd_batch(args: argparse.Namespace) -> int:
             require_compat_links=args.require_compat_links,
             species_names_path=args.species_names,
             sequence_mode=args.sequence_mode,
+            extract_backend=args.extract_backend,
         )
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -1078,6 +1249,8 @@ def _cmd_convert(args: argparse.Namespace) -> int:
             gff_format=args.gff_format,
             protein_normalization=args.protein_normalization,
             accession_policy=args.accession_policy,
+            min_genes_per_sequence=args.min_genes_per_sequence,
+            min_length_bp_per_sequence=args.min_length_bp_per_sequence,
         )
     except LegacyConversionError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
