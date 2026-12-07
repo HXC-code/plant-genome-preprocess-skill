@@ -13,6 +13,8 @@
   为主、scaffold 命名为辅。
 - 新增 `toolchain`、`gffread-format` 和 `misnamed-data` CLI。
 - 重写公开 README，补充默认值、风险边界、验收和故障排查。
+- CI 直接测试本仓库的 `pipeline/code`，不再用缺少本分支独有模块的旧上游仓库做
+  必然失败的漂移比较。
 
 ## 3.9.0 — 2026-12-01
 
