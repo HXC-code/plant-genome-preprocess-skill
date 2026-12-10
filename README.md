@@ -1,11 +1,10 @@
 # Plant Genome WGDI Pipeline
 
-一个用于植物比较基因组学的 Codex Skill：从原始注释和序列出发，完成文件审计、
+一个用于植物比较基因组学的 Skill：从原始注释和序列出发，完成文件审计、
 注释规范化、代表转录本选择、WGDI 四件套生成、DIAMOND 自比对、点图、共线性块
 和 Ks 分析。
 
-技能入口是 [`SKILL.md`](SKILL.md)。这个仓库根目录本身就是可安装 skill，不是
-包含多个技能的集合仓库。
+技能入口是 [`SKILL.md`](SKILL.md)。
 
 ## 适用任务
 
