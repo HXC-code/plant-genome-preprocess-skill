@@ -5,14 +5,9 @@ description: 规范植物基因组注释、生成并验证 WGDI 四件套，执�
 
 # Plant Genome Preprocess
 
-目标是用一条可追溯的数据链完成：
-
 ```text
-原始数据 → 四件套 → QC → DIAMOND → WGDI → 交付证据
+原始数据 → 四件套 → QC → DIAMOND/BLAST → WGDI 
 ```
-
-代码根就是当前仓库根目录。不要寻找 `pipeline/code` 或
-`skill-packages` 旧层级。
 
 ## 先确认范围
 
@@ -23,8 +18,6 @@ description: 规范植物基因组注释、生成并验证 WGDI 四件套，执�
 - 输入位置；
 - 将执行的阶段；
 - 最终交付目录。
-
-实验根通过 `01_data` 和 `02_processed_data` 识别，不按目录层级硬编码。
 
 ## 预处理
 
@@ -76,12 +69,6 @@ python scripts/preprocess_complete_species.py \
 python scripts/preprocess_complete_species.py --check-names
 python scripts/preprocess_complete_species.py --tool-check
 python -m pgci_preprocess toolchain --json
-```
-
-文件类型由内容判断；后缀只作为提示。发现数据藏在 `.txt` 名称下时使用：
-
-```bash
-python -m pgci_preprocess misnamed-data --root <data-root>
 ```
 
 完成标准：每个目标物种都有唯一、明确的 GFF/CDS/PEP/genome 角色；工具缺失
