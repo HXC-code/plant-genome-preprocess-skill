@@ -110,21 +110,10 @@ python scripts/run_wgd_parallel.py \
 `04_wgdi/<中文目>_<拉丁目>/<缩写>/` 下具有有效 `<缩写>.png`；Ks 阶段另外
 具有 `.ks`、`.bi.csv`、`.bi.tf.csv`、`.kp.png`、`.pf.png` 和非空摘要。
 
-## 旧同源与 WGDI 总控
+## 旧工作流兼容层
 
-```bash
-bash compat/run_homology.sh
-```
-
-Windows 总控：
-
-```powershell
-powershell -ExecutionPolicy Bypass `
-  -File compat/run_all_pipeline.ps1
-```
-
-完成标准：每个计划比较都有非空 BLAST/DIAMOND 结果；WGDI 点图和共线性产物通过
-内容检查；跳过物种均记录原因。
+`compat/` 中的同源比对和 Windows 总控依赖旧项目布局，仅供历史项目迁移和查阅。
+当前稳定主线只包括预处理与 `scripts/run_wgd_parallel.py` 的物种内分析。
 
 ## 规则
 
