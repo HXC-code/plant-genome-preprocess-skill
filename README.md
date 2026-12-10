@@ -1,7 +1,7 @@
-# Plant Genome WGDI Pipeline Skill
+# Plant Genome WGDI  Skill
 
 植物基因组注释规范化、WGDI 四件套生成、物种内 DIAMOND、点图、共线性和
-可选 Ks 的 Codex Skill。
+可选 Ks 的 Skill。
 
 本仓库把整理后的扁平代码封装为一个自包含技能：
 
