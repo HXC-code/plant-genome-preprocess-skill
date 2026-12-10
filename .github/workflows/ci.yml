@@ -2,28 +2,35 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: skills/plant-genome-wgdi-pipeline
     steps:
-      - name: Checkout skill package
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.11"
-      - name: Install package and checks
-        working-directory: pipeline/code
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: skills/plant-genome-wgdi-pipeline/pyproject.toml
+      - name: Install
         run: python -m pip install -e ".[test]" "ruff==0.12.0" "mypy==1.17.1"
-      - name: pytest
-        working-directory: pipeline/code
+      - name: Test
         run: python -m pytest -q
-      - name: ruff
-        working-directory: pipeline/code
+      - name: Lint
         run: python -m ruff check src tests scripts tools
-      - name: mypy
-        working-directory: pipeline/code
+      - name: Type check
         run: python -m mypy src --ignore-missing-imports
+      - name: Shell syntax
+        if: runner.os == 'Linux'
+        run: find scripts compat -name '*.sh' -print0 | xargs -0 -n1 bash -n

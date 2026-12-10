@@ -1,0 +1,4 @@
+interface:
+  display_name: "Plant Genome WGDI Pipeline"
+  short_description: "Build and compare plant genome WGDI inputs"
+  default_prompt: "Use $plant-genome-wgdi-pipeline to audit plant inputs, build validated WGDI bundles, and run synteny analysis."

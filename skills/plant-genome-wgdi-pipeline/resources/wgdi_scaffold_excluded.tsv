@@ -1,0 +1,26 @@
+code	show_id	species	order	assembly_level	reason
+Acc	483	Aristolochia californica	胡椒目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Acs	7	Acacia crassicarpa	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Apc	5	Abrus precatorius	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Apn	9	Acacia pycnantha	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Cbj	1238	Cicer bijugum	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Cce	1240	Cicer cuneatum	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Ccn	1125	Cercis canadensis	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Ccs	1239	Cicer chorassanicum	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Cei	1241	Cicer echinospermum	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Cfs	1135	Chamaecrista fasciculata	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Cju	1242	Cicer judaicum	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Cpf	1243	Cicer pinnatifidum	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Csq	1121	Ceratonia siliqua	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Cya	1246	Cicer yamashitae	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Lco	2823	Lupinus cosentinii	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Ldi	2824	Lupinus digitatus	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Llu	2825	Lupinus luteus	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Pie	4449	Prosopis cineraria	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Pmn	4579	Pueraria montana	豆目	UNKNOWN	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Poc	4430	Posidonia oceanica	泽泻目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Sja	5363	Sophora japonica	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Sko	5364	Sophora koreensis	豆目	Contig	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Tal	5614	Trifolium alexandrinum	豆目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Tte	5540	Thalassia testudinum	泽泻目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
+Zel	5905	Zantedeschia elliottiana	泽泻目	Scaffold	scaffold_level_assembly: dotplot/Ks 只用染色体级序列
