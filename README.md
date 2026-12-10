@@ -6,7 +6,7 @@
 本仓库把整理后的扁平代码封装为一个自包含技能：
 
 ```text
-skills/plant-genome-wgdi-pipeline/
+plant-genome-wgdi-pipeline/
 ├── SKILL.md
 ├── agents/openai.yaml
 ├── src/pgci_preprocess/
@@ -22,12 +22,9 @@ skills/plant-genome-wgdi-pipeline/
 ## 安装
 
 ```powershell
-git clone https://github.com/HXC-code/plant-genome-preprocess-skill.git
-
-Copy-Item `
-  .\plant-genome-preprocess-skill\skills\plant-genome-wgdi-pipeline `
-  "$HOME\.codex\skills\plant-genome-wgdi-pipeline" `
-  -Recurse
+git clone `
+  https://github.com/HXC-code/plant-genome-preprocess-skill.git `
+  "$HOME\.codex\skills\plant-genome-wgdi-pipeline"
 ```
 
 安装 Python 依赖：
@@ -44,7 +41,7 @@ Use $plant-genome-wgdi-pipeline to audit D:\lab-task inputs, build validated WGD
 ```
 
 技能入口是
-[`skills/plant-genome-wgdi-pipeline/SKILL.md`](skills/plant-genome-wgdi-pipeline/SKILL.md)。
+[`SKILL.md`](SKILL.md)。
 
 ## 范围
 
