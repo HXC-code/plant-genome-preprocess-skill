@@ -12,6 +12,12 @@ Layout (v5 -- two data directories, no per-comparison folders):
 
 All references are relative to the project root, so a config stays valid after
 the project moves to another machine or drive.  No input file is copied.
+
+``[peaksfit]`` reads ``<prefix>.bi.tf.csv`` -- the tandem-filtered blockinfo
+produced by ``code/tools/filter_tandem.py`` in the executor -- so the fitted
+Ks distribution matches the tandem-aware ``[kspeaks]``/``[blockks]`` stages
+instead of silently including tandem blocks.  ``WGDI_MIN_BLOCK`` (default 0)
+additionally drops blocks with fewer gene pairs than the given floor.
 """
 
 from __future__ import annotations
@@ -115,6 +121,7 @@ def _config_text(
     icl: str,
     ks: str,
     bi: str,
+    bitf: str,
     bic: str,
     bk: str,
     kp: str,
@@ -234,7 +241,7 @@ savefig = {kp}
 savefile = {kpp}
 
 [peaksfit]
-blockinfo = {bi}
+blockinfo = {bitf}
 mode = median
 bins_number = 200
 ks_area = 0,10
@@ -328,6 +335,7 @@ def generate(project_root: Path, mode: str) -> int:
                 icl=rel_ref(root, result_root / f"{prefix}.icl"),
                 ks=rel_ref(root, result_root / f"{prefix}.ks"),
                 bi=rel_ref(root, root / OUTPUT_DIR / RESULTS_DIR / f"{prefix}.bi.csv"),
+                bitf=rel_ref(root, root / OUTPUT_DIR / RESULTS_DIR / f"{prefix}.bi.tf.csv"),
                 bic=rel_ref(root, root / OUTPUT_DIR / RESULTS_DIR / f"{prefix}.bi.c.csv"),
                 bk=rel_ref(root, root / OUTPUT_DIR / RESULTS_DIR / f"{prefix}.bk.png"),
                 kp=rel_ref(root, root / OUTPUT_DIR / RESULTS_DIR / f"{prefix}.kp.png"),

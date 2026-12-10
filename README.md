@@ -4,7 +4,7 @@
 FASTA 整理为可追溯、可验证的 WGDI 四件套，并继续执行 DIAMOND/BLAST、WGDI
 点图、共线性块和可选 Ks 分析。
 
-当前版本：**3.10.0**
+当前版本：**3.11.0**
 
 ```text
 发现输入
@@ -18,6 +18,25 @@ FASTA 整理为可追溯、可验证的 WGDI 四件套，并继续执行 DIAMOND
 ```
 
 所有判断都留下证据：输入指纹、拒绝原因、QC、染色体映射、基因映射和运行状态。
+
+## 3.11.0 的新增能力
+
+- 新增 `code/tools/filter_tandem.py`：离线过滤 blockinfo 中的串联重复块，
+  `--min-length` 可同时剔除基因对数不足的短线块（局部复制/弱共线性）。
+- `[peaksfit]` 改读 tandem 过滤后的 `bi.tf.csv`，Ks 拟合与 `kspeaks`/`blockks`
+  同口径；`WGDI_TANDEM=true` 时不删任何块。
+- 新增 `WGDI_MIN_BLOCK`（默认 0）：块内基因对数下限，纳入断点续跑指纹。
+- 新增 `source-manifest build/verify`：冻结物种索引的角色级来源清单
+  （SHA-256、内容格式、转换链），修复仅凭证据 TSV，不改原始文件。
+
+```bash
+# 只去串联重复（与 WGDI tandem=false 同口径）
+python code/tools/filter_tandem.py Ako.bi.csv Ako.bi.tf.csv
+# 严格版：再剔除基因对数 < 10 的短线块
+python code/tools/filter_tandem.py Ako.bi.csv Ako.bi.tf.csv --min-length 10
+# 执行器内启用（默认 0 = 不按长度过滤）
+WGDI_MIN_BLOCK=10 bash 3run_wgdi.sh all
+```
 
 ## 3.10.0 的新增能力
 

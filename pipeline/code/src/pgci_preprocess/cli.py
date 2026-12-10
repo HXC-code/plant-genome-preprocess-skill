@@ -47,6 +47,11 @@ from pgci_preprocess.adjudication import (
     write_adjudication,
 )
 from pgci_preprocess.wgdi_integrity import check_comparison_outputs
+from pgci_preprocess.source_manifest import (
+    SourceManifestError,
+    build_source_manifest,
+    verify_source_manifest,
+)
 from pgci_preprocess.species_names_migration import migrate_species_names
 from pgci_preprocess.validate import (
     ValidationOptions,
@@ -75,6 +80,7 @@ COMMANDS = {
     "batch",
     "audit",
     "convert",
+    "source-manifest",
     "migrate-species-names",
     "migrate-artifacts",
     "migrate-layout",
@@ -578,6 +584,31 @@ def build_parser() -> argparse.ArgumentParser:
     convert.add_argument("--min-genes-per-sequence", type=int, default=500)
     convert.add_argument("--min-length-bp-per-sequence", type=int, default=10_000_000)
     convert.set_defaults(func=_cmd_convert)
+
+    source_manifest = sub.add_parser(
+        "source-manifest",
+        help="Build or verify a role-level source manifest for a frozen species index.",
+    )
+    manifest_sub = source_manifest.add_subparsers(dest="manifest_command", required=True)
+    manifest_build = manifest_sub.add_parser(
+        "build", help="Build the manifest (and .sha256 sidecar) from index + QC + repairs."
+    )
+    _add_project_root(manifest_build)
+    manifest_build.add_argument("--index", type=Path, help="Frozen index TSV (default: resources/wgdi_v2_index.tsv).")
+    manifest_build.add_argument("--repairs", type=Path, help="Evidence-backed repair TSV applied before verification.")
+    manifest_build.add_argument(
+        "--raw-root", type=Path, action="append", default=[],
+        help="Read-only raw download root searched for hash-verified remaps (repeatable).",
+    )
+    manifest_build.add_argument("--output", type=Path, required=True)
+    manifest_build.add_argument("--json", action="store_true")
+    manifest_verify = manifest_sub.add_parser(
+        "verify", help="Verify the frozen manifest hash and every referenced source file."
+    )
+    manifest_verify.add_argument("--manifest", type=Path, required=True)
+    manifest_verify.add_argument("--no-rehash", action="store_true", help="Check content hash and sizes only.")
+    manifest_verify.add_argument("--json", action="store_true")
+    source_manifest.set_defaults(func=_cmd_source_manifest)
 
     migrate_names = sub.add_parser(
         "migrate-species-names",
@@ -1231,6 +1262,50 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         args.output.write_text(rendered + "\n", encoding="utf-8")
         print(f"report={args.output}")
     return 1 if report.problems else 0
+
+
+def _cmd_source_manifest(args: argparse.Namespace) -> int:
+    try:
+        if args.manifest_command == "build":
+            _rows, summary = build_source_manifest(
+                args.project_root,
+                index_path=args.index,
+                repairs_path=args.repairs,
+                raw_roots=tuple(args.raw_root),
+                output_path=args.output,
+            )
+            if args.json:
+                print(json.dumps(summary, ensure_ascii=False, indent=2))
+            else:
+                print(f"manifest={summary.get('manifest_path', '')}")
+                print(f"sha256={summary.get('manifest_sha256', '')}")
+                status_counts = summary.get("status_counts")
+                status_counts = status_counts if isinstance(status_counts, dict) else {}
+                blockers = summary.get("blockers")
+                blockers = blockers if isinstance(blockers, list) else []
+                print(f"species={summary.get('species_count', 0)} rows={summary.get('row_count', 0)}")
+                for status, count in sorted(status_counts.items()):
+                    print(f"  {status}: {count}")
+                for blocker in blockers:
+                    print(f"  BLOCKER {blocker}")
+            blockers = summary.get("blockers")
+            return 2 if isinstance(blockers, list) and blockers else 0
+        report = verify_source_manifest(args.manifest, rehash=not args.no_rehash)
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        else:
+            print(f"manifest={report['manifest']}")
+            print(f"sha256={report['manifest_sha256']}")
+            print(f"rows={report['rows']} files_rehashed={report['files_rehashed']}")
+            problems = report.get("problems")
+            problems = problems if isinstance(problems, list) else []
+            for problem in problems:
+                print(f"  PROBLEM {problem}")
+            print("[OK]" if report["ok"] else "[FAIL]")
+        return 0 if bool(report.get("ok")) else 2
+    except SourceManifestError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
 
 def _cmd_convert(args: argparse.Namespace) -> int:

@@ -105,6 +105,11 @@ def install_smoke_runtime(workflow: Path, output: Path) -> None:
     target_generator = output / "code" / "tools" / "generate_wgdi_configs.py"
     target_generator.parent.mkdir(parents=True)
     shutil.copy2(config_generator, target_generator)
+    # The executor's tandem_filter stage calls this tool from code/tools/.
+    shutil.copy2(
+        workflow / "code" / "tools" / "filter_tandem.py",
+        output / "code" / "tools" / "filter_tandem.py",
+    )
     pal2nal_candidates = (
         Path(os.environ["WGDI_PAL2NAL"])
         if os.environ.get("WGDI_PAL2NAL")

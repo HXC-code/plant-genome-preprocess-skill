@@ -32,6 +32,8 @@ wgdi_ks_col="${WGDI_KS_COL:-ks_NG86}"
 case "$wgdi_ks" in true|false) ;; *) echo "错误：WGDI_KS 必须是 true 或 false。" >&2; exit 2 ;; esac
 case "$wgdi_tandem" in true|false) ;; *) echo "错误：WGDI_TANDEM 必须是 true 或 false。" >&2; exit 2 ;; esac
 case "$wgdi_ks_col" in ks_NG86|ks_YN00) ;; *) echo "错误：WGDI_KS_COL 必须是 ks_NG86 或 ks_YN00。" >&2; exit 2 ;; esac
+wgdi_min_block="${WGDI_MIN_BLOCK:-0}"
+case "$wgdi_min_block" in ''|*[!0-9]*) echo "错误：WGDI_MIN_BLOCK 必须是非负整数。" >&2; exit 2 ;; esac
 
 index_dir="metadata"
 if [[ ! -d "$index_dir" ]]; then
@@ -125,6 +127,7 @@ check_outputs() {
         required+=(
             "$prefix.ks"
             "$prefix.bi.csv"
+            "$prefix.bi.tf.csv"
             "$prefix.bi.c.csv"
             "$prefix.bk.png"
             "$prefix.kp.png"
@@ -247,11 +250,26 @@ for left in "${species_ids[@]}"; do
                     pep_key="$(fingerprint "$state_root/$prefix/all.pep")"
                 fi
                 ks_key="ks;$core_key;icl=$(fingerprint "$result_root/$prefix.icl")"
-                ks_key="$ks_key;cds=$cds_key;pep=$pep_key;col=$wgdi_ks_col;tandem=$wgdi_tandem"
+                ks_key="$ks_key;cds=$cds_key;pep=$pep_key;col=$wgdi_ks_col;tandem=$wgdi_tandem;minblock=$wgdi_min_block"
                 run_stage "$prefix" ks "$result_root/$prefix.ks" "$ks_key" \
                     "${WGDI_CMD[@]}" -ks "$config"
                 run_stage "$prefix" blockinfo "$result_root/$prefix.bi.csv" "$ks_key" \
                     "${WGDI_CMD[@]}" -bi "$config"
+                # peaksfit reads bi.tf.csv: with tandem=false the block table is
+                # tandem-filtered (plus the optional WGDI_MIN_BLOCK length floor)
+                # so the fitted curve matches kspeaks/blockks; with tandem=true
+                # it is a straight copy and nothing is removed.
+                filter_py="$(resolve_python)"
+                [[ -n "$filter_py" ]] || { echo "错误：tandem 过滤需要 Python（设置 PYTHON 或加入 PATH）。" >&2; exit 1; }
+                if [[ "$wgdi_tandem" == false ]]; then
+                    run_stage "$prefix" tandem_filter "$result_root/$prefix.bi.tf.csv" "$ks_key" \
+                        "$filter_py" "$script_dir/code/tools/filter_tandem.py" \
+                        "$result_root/$prefix.bi.csv" "$result_root/$prefix.bi.tf.csv" \
+                        --min-length "$wgdi_min_block"
+                else
+                    run_stage "$prefix" tandem_filter "$result_root/$prefix.bi.tf.csv" "$ks_key" \
+                        cp "$result_root/$prefix.bi.csv" "$result_root/$prefix.bi.tf.csv"
+                fi
                 run_stage "$prefix" correspondence "$result_root/$prefix.bi.c.csv" "$ks_key" \
                     "${WGDI_CMD[@]}" ${tandem_args[@]+"${tandem_args[@]}"} -c "$config"
                 run_stage "$prefix" blockks "$result_root/$prefix.bk.png" "$ks_key" \

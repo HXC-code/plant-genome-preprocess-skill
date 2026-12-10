@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.11.0 — 2026-12-10
+
+- 新增 `code/tools/filter_tandem.py`：按上游 WGDI 口径（同染色体且坐标差 ≤
+  `tandem_length`）离线过滤 blockinfo 串联重复块，`--min-length` 可再剔除
+  基因对数不足的短线块；统计行走 stderr，便于日志 grep。
+- `[peaksfit]` 改读 `<prefix>.bi.tf.csv`（tandem 过滤后的块表），拟合曲线与
+  `[kspeaks]`/`[blockks]` 同口径，不再静默混入串联重复块；`WGDI_TANDEM=true`
+  时该表为原样拷贝，不删任何块。
+- 新增 `WGDI_MIN_BLOCK`（默认 0）：块内基因对数下限，纳入阶段指纹，改动后
+  自动触发重算；`3run_wgdi.sh` 新增 `tandem_filter` 阶段并把 `bi.tf.csv`
+  纳入产物完整性检查。
+- 新增 `source-manifest build/verify` 命令与 `source_manifest` 模块：为冻结
+  物种索引生成角色级来源清单（路径、大小、SHA-256、内容格式、转换链），
+  修复只接受证据支撑的 repair TSV，绝不猜测后缀或改动原始文件。
+- 并入 `test_filter_tandem`、`test_source_manifest`、`test_legacy_convert`。
+- 3.10.0 的全部能力（严格 OR 过滤、coverage 门槛、gffread 双闸门、人工裁决、
+  跨机器扫描、点图标签等）保持不变；v3.10.0 以 tag/Release 存档。
+
 ## 3.10.0 — 2026-12-07
 
 - 序列过滤改为严格 OR 规则：长度 > 10 Mb 或代表基因数 > 500；上游染色体模式、
