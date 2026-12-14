@@ -1,5 +1,5 @@
 ---
-name: plant-genome-wgdi-pipeline
+name: plant-genome-wgd-pipeline
 description: >-
   WGDI 四件套预处理与 DIAMOND/Ks 共线性分析流水线（整体流程第 2/3/4 步）。当用户需要：
   (1) 探查目录并将原始 GFF/GTF/GBFF/FASTA 规范化为 WGDI 四件套；
@@ -9,7 +9,7 @@ description: >-
 
 # 植物基因组 WGD 分析流水线（第 2–4 步）
 
-统一 CLI：`python -m pgci_preprocess`（WGDI 入口 `bin/wgdi_entry.py`，基于 `wgdi==0.75` + `wgdi_compat`）。生产链零 shell 依赖、零写死路径，同时支持独立输出目录（`--output-dir`）与实验根树（`--lab-root`）。
+统一 CLI：`python -m pgci_preprocess`（WGDI 入口 `pipeline/bin/wgdi_entry.py`，基于 `wgdi==0.75` + `wgdi_compat`）。生产链零 shell 依赖、零写死路径，同时支持独立输出目录（`--output-dir`）与实验根树（`--lab-root`）。
 
 ## 第一步：交互确认目标与数据路径
 
@@ -28,7 +28,7 @@ python -m pgci_preprocess doctor --workflow full --env-only --json
 python -m pgci_preprocess inspect --path "<输入路径>" --json
 ```
 
-若 `doctor` 报缺失工具（`diamond`/`muscle`/`yn00`/`perl`/`pal2nal`）或 `pandas >= 3`，暂停并给出 [README.md](README.md) 中的对应安装命令后再继续；若 `inspect` 报候选文件歧义或 `.txt`/`.md` 伪装后缀，向用户列出文件请其指定。
+若 `doctor` 报缺失工具（`diamond`/`muscle`/`yn00`/`perl`/`pal2nal`）、`MUSCLE v3` 或 `pandas >= 3`，暂停并给出 [README.md](README.md) 中的对应安装命令后再继续；若 `inspect` 报候选文件歧义或 `.txt`/`.md` 伪装后缀，向用户列出文件请其指定。
 
 **完成判据**：所选分支所需的 `doctor` 检查全部就绪，且输入目录中每个物种的文件角色或四件套状态均已明确。
 
@@ -100,4 +100,4 @@ python -m pgci_preprocess wgdi-run \
 | 核对七列 `.new.gff`、`.lens` 与序列格式细节 | [references/wgdi-input-contract.md](references/wgdi-input-contract.md) |
 | 执行项目级 `validate` 与 `wgdi_ready` 门禁 | [references/validation-rules.md](references/validation-rules.md) |
 
-边界：系统发育树、多重共线性圈图与 WGD 生物学定年（整体流程第 5–8 步）不在本技能范围。
+边界：系统发育树、多重共线性圈图与 WGD 生物学定年（整体流程第 5–8 步）不在本技能范围。改动源码后运行 `python pipeline/code/tools/sync_skill_package.py` 同步镜像。

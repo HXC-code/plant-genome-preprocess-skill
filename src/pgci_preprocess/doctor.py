@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -190,6 +191,39 @@ def _check_pandas_version(python_exe: Path | None, *, explicit_override: bool) -
             f"pandas {version_str} is older than validated 2.x; consider requirements-wgdi-validated.txt",
         )
     return DoctorCheck("pandas_2x", "PASS", f"pandas {version_str}")
+
+
+def _check_muscle_version(muscle_executable: str) -> DoctorCheck:
+    """Verify MUSCLE >= 5 (-align/-output CLI syntax required by wgdi_compat)."""
+    try:
+        done = subprocess.run(
+            [muscle_executable, "-version"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return DoctorCheck("muscle_v5", "WARN", f"could not verify MUSCLE >= 5 ({exc})")
+    combined = "\n".join(part for part in (done.stdout, done.stderr) if part).strip()
+    lines = [line.strip() for line in combined.splitlines() if line.strip()]
+    first_line = lines[0] if lines else ""
+    match = re.search(r"\bmuscle\s+v?(\d+)\.", combined, re.IGNORECASE)
+    if not match:
+        return DoctorCheck(
+            "muscle_v5",
+            "WARN",
+            f"could not verify MUSCLE >= 5 ({first_line or 'no version output'})",
+        )
+    major = int(match.group(1))
+    if major < 5:
+        return DoctorCheck(
+            "muscle_v5",
+            "FAIL",
+            f"MUSCLE v{major} detected ({first_line}); wgdi_compat requires MUSCLE v5 (-align/-output). "
+            "Install muscle>=5, e.g. conda install -c bioconda 'muscle>=5'",
+        )
+    return DoctorCheck("muscle_v5", "PASS", first_line)
 
 
 def _biopython_interpreters() -> list[str]:
@@ -481,7 +515,7 @@ def run_doctor(
                 else:
                     checks.append(DoctorCheck("wgdi", "FAIL", f"missing entry: {entry}"))
         checks.append(_check_pandas_version(wgdi_py, explicit_override=bool(explicit_wgdi)))
-        _executable_check(
+        muscle = _executable_check(
             checks,
             "muscle",
             overrides.get("muscle", ""),
@@ -489,6 +523,8 @@ def run_doctor(
             (),
             legacy_env_name="MUSCLE",
         )
+        if muscle:
+            checks.append(_check_muscle_version(muscle))
         _executable_check(
             checks,
             "yn00",
@@ -513,7 +549,7 @@ def run_doctor(
                 DoctorCheck(
                     "pal2nal",
                     "WARN",
-                    "not installed (required for -ks); run python pipeline/code/tools/install_pal2nal.py or set WGDI_PAL2NAL",
+                    "not installed (required for -ks); run python tools/install_pal2nal.py (or pipeline/code/tools/install_pal2nal.py) or set WGDI_PAL2NAL",
                 )
             )
 

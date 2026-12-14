@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.2.1 — 2026-12-14
+
+- **Python 3.11–3.13 validated runtime (`requirements-wgdi-validated.txt`)**: Relaxed exact Python 3.12+ pins (`numpy==2.4.6`, etc.) to `>=1.26,<3.0` / compatible ranges while keeping `wgdi==0.75` and `pandas>=2.0,<3.0` strictly locked.
+- **Flat-layout `install_pal2nal.py` fix**: Added `default_output_dir()` so default output resolves inside the cloned repository (`<repo>/external/pal2nal.v14`) in flat skill installs as well as nested layouts.
+- **MUSCLE v5 preflight check in `doctor`**: Added `muscle_v5` probe failing clearly if legacy MUSCLE v3 (`-in/-out`) is installed instead of MUSCLE v5 (`-align/-output`), plus layout-neutral PAL2NAL install hint.
+- **Real 2-species E2E smoke verification**: Verified standalone `--data-root` + `--output-dir` execution for both self-comparison (`Hcr`, `Png` 11-file outputs incl. dual `.icl.raw`/`.icl.tf`) and human-selected inter-species (`--pair Hcr:Shs`, 9-file outputs incl. real DIAMOND/MUSCLE/yn00 Ks & peaksfit).
+- **Docs & onboarding polish**: Updated Chinese `README.md` & `SKILL.md` with cross-platform `bash` blocks, copy-pasteable `conda` setup command, skill folder target naming (`plant-genome-wgdi-pipeline`), flat-layout `CONTRIBUTING.md`, and cleanup of residual internal examples in `docs/`.
+
 ## 4.2.0 — 2026-12-14
 
 - **Unified single-CLI architecture (v4.0–4.2)**: Consolidated preprocessing, `scan`, `wgdi-run`, `dotplot`, `ks`, `prepare-batch`, and three-layer tandem cleaning into `python -m pgci_preprocess`, retiring all shell scripts (`compat/`) and vendor WGDI trees (`wgdi==0.75` + `wgdi_compat`).

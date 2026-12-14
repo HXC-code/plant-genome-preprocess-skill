@@ -85,12 +85,22 @@ def install(url: str, expected_sha256: str, output: Path, force: bool) -> Path:
     return output
 
 
+def default_output_dir(script_path: Path | None = None) -> Path:
+    tools_dir = (script_path or Path(__file__)).resolve().parent
+    repo_root = tools_dir.parent
+    # Flat GitHub skill repo layout (<repo>/tools/install_pal2nal.py with <repo>/src)
+    if (repo_root / "src").is_dir():
+        return repo_root / "external" / "pal2nal.v14"
+    # Nested local pipeline layout (<pipeline>/code/tools/install_pal2nal.py)
+    return tools_dir.parents[1] / "external" / "pal2nal.v14"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path(__file__).resolve().parents[2] / "external" / "pal2nal.v14",
+        default=default_output_dir(),
     )
     parser.add_argument("--url", default=DEFAULT_URL)
     parser.add_argument("--sha256", default=DEFAULT_SHA256)

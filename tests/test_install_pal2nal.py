@@ -64,3 +64,20 @@ def test_installer_rejects_checksum_mismatch(
     monkeypatch.setattr(module, "download", lambda _url: _archive())
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         module.install("https://example.test/pal2nal.tar.gz", "0" * 64, tmp_path / "pal2nal", False)
+
+
+def test_default_output_dir_supports_flat_and_nested_layouts(tmp_path: Path) -> None:
+    module = _installer_module()
+
+    flat_repo = tmp_path / "flat_repo"
+    (flat_repo / "src").mkdir(parents=True)
+    flat_script = flat_repo / "tools" / "install_pal2nal.py"
+    flat_script.parent.mkdir(parents=True)
+    flat_script.write_text("", encoding="utf-8")
+    assert module.default_output_dir(flat_script) == flat_repo / "external" / "pal2nal.v14"
+
+    nested_pipeline = tmp_path / "pipeline"
+    nested_script = nested_pipeline / "code" / "tools" / "install_pal2nal.py"
+    nested_script.parent.mkdir(parents=True)
+    nested_script.write_text("", encoding="utf-8")
+    assert module.default_output_dir(nested_script) == nested_pipeline / "external" / "pal2nal.v14"

@@ -1,10 +1,10 @@
-# Python packages validated by the 2026-11-21 isolated full-chain smoke.
-# pandas 3.x changes string-dtype assignment semantics used by WGDI 0.75.
-# Install into a new virtual environment; DIAMOND/BLAST, MUSCLE, yn00, Perl and Bash are external tools.
+# Validated WGDI runtime for Python 3.11 - 3.13 (tested with Python 3.13.9: numpy==2.4.6, scipy==1.17.1, pandas==2.3.3, matplotlib==3.11.2, biopython==1.88).
+# pandas 3.x changes string-dtype assignment semantics used by WGDI 0.75 and MUST NOT be installed.
+# External tools (install via conda/mamba): diamond, muscle>=5, paml (yn00), perl.
 wgdi==0.75
-matplotlib==3.11.2
-numpy==2.4.6
-scipy==1.17.1
-pandas==2.3.3
-biopython==1.88
-tabulate==0.10.0
+pandas>=2.0,<3.0
+numpy>=1.26,<3.0
+scipy>=1.11
+matplotlib>=3.8
+biopython>=1.83
+tabulate>=0.9

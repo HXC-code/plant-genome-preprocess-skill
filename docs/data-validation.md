@@ -15,7 +15,7 @@
 When derived outputs are absent:
 
 ```powershell
-cd C:\path\to\HXC-Project
+cd C:\path\to\my-genome-project
 
 & 'D:\Git\bin\bash.exe' '.\0check_data.sh' `
   --preprocess `
@@ -78,9 +78,9 @@ When the project uses `01_data` + `02_processed_data/<Code>` (the current lab
 tree), `0check_data.sh` and the index-driven `validate` do not apply. Use:
 
 ```powershell
-python -m pgci_preprocess validate-bundles --root D:\lab-task\02_processed_data
+python -m pgci_preprocess validate-bundles --root <workspace>/02_processed_data
 python -m pgci_preprocess readiness --project-root <workflow> `
-  --data-root D:\lab-task\02_processed_data --species Aai
+  --data-root <workspace>/02_processed_data --species Aai
 ```
 
 `run_homology.sh` discovers the data root from `PREPARED_DATA_ROOT` or

@@ -1,4 +1,4 @@
-# HXC Preprocess Review Package
+# Plant Genome Preprocess Review Package
 
 > **历史记录（shell 时代）**：4.0.0 起 `0check_data.sh` 等 shell 链已删除，
 > 校验走 `python -m pgci_preprocess validate`，执行走 `wgdi-run`。

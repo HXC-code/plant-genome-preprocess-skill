@@ -397,3 +397,35 @@ def test_icl_and_ks_always_generate_both_raw_and_cleaned_icl(
     assert "pairs_file = Ath.icl.tf" in conf_text
     assert "collinearity = Ath.icl.tf" in conf_text
     assert conf_text.count("blockinfo = Ath.bi.tf.csv") == 4
+
+
+def test_doctor_checks_muscle_v5_and_rejects_muscle_v3(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _FakePandas2:
+        __version__ = "2.3.3"
+
+    monkeypatch.setattr("pgci_preprocess.wgdi_run.resolve_python", lambda: Path(sys.executable))
+    monkeypatch.setitem(sys.modules, "pandas", _FakePandas2())
+    monkeypatch.setattr("pgci_preprocess.doctor.shutil.which", lambda name: f"/usr/bin/{name}")
+
+    def _run_v5(cmd, **kwargs):
+        if "-version" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="muscle 5.3.win64 [d9725ac]\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="wgdi 0.75\n", stderr="")
+
+    monkeypatch.setattr("pgci_preprocess.doctor.subprocess.run", _run_v5)
+    report_v5 = run_doctor(tmp_path / "nonexistent", workflow="full", env_only=True)
+    checks_v5 = {item["name"]: item for item in report_v5["checks"]}
+    assert checks_v5["muscle_v5"]["status"] == "PASS"
+
+    def _run_v3(cmd, **kwargs):
+        if "-version" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="MUSCLE v3.8.31 by Robert C. Edgar\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="wgdi 0.75\n", stderr="")
+
+    monkeypatch.setattr("pgci_preprocess.doctor.subprocess.run", _run_v3)
+    report_v3 = run_doctor(tmp_path / "nonexistent", workflow="full", env_only=True)
+    checks_v3 = {item["name"]: item for item in report_v3["checks"]}
+    assert checks_v3["muscle_v5"]["status"] == "FAIL"
+    assert "muscle>=5" in checks_v3["muscle_v5"]["detail"]

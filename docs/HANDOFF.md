@@ -82,7 +82,7 @@ The four-piece lab layout (`02_processed_data/<code>/<code>.*`) has no
 `resources/wgdi_v2_index.tsv`. Validate it directly with:
 
 ```powershell
-python -m pgci_preprocess validate-bundles --root D:\lab-task\02_processed_data
+python -m pgci_preprocess validate-bundles --root <workspace>/02_processed_data
 ```
 
 `readiness` accepts the same layout through `--data-root`; `run_homology.sh`
