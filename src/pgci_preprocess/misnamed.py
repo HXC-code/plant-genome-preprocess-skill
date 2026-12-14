@@ -18,8 +18,10 @@ import bz2
 import gzip
 import lzma
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 SAMPLE_BYTES = 64 * 1024
 DATA_KINDS = {"gff3", "gtf", "fasta", "genbank", "annotation_table"}
@@ -78,16 +80,16 @@ class MisnamedFile:
 
 def _read_head(path: Path) -> str:
     suffix = path.suffix.casefold()
+    openers: dict[str, Callable[..., Any]] = {
+        ".gz": gzip.open,
+        ".bz2": bz2.open,
+        ".xz": lzma.open,
+    }
+    opener = openers.get(suffix)
     try:
-        if suffix == ".gz":
-            with gzip.open(path, "rt", encoding="utf-8", errors="replace") as handle:
-                return handle.read(SAMPLE_BYTES)
-        if suffix == ".bz2":
-            with bz2.open(path, "rt", encoding="utf-8", errors="replace") as handle:
-                return handle.read(SAMPLE_BYTES)
-        if suffix == ".xz":
-            with lzma.open(path, "rt", encoding="utf-8", errors="replace") as handle:
-                return handle.read(SAMPLE_BYTES)
+        if opener is not None:
+            with opener(path, "rt", encoding="utf-8", errors="replace") as handle:
+                return str(handle.read(SAMPLE_BYTES))
         with path.open("r", encoding="utf-8", errors="replace") as handle:
             return handle.read(SAMPLE_BYTES)
     except OSError:

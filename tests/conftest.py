@@ -9,19 +9,10 @@ from pathlib import Path
 import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PACKAGE_PARENT = None
 for candidate in (PROJECT_ROOT / "src", PROJECT_ROOT / "scripts"):
     if (candidate / "pgci_preprocess").is_dir():
         sys.path.insert(0, str(candidate))
-        PACKAGE_PARENT = candidate
         break
-
-if PACKAGE_PARENT is not None:
-    existing = os.environ.get("PYTHONPATH", "")
-    parts = [str(PACKAGE_PARENT)] + [
-        part for part in existing.split(os.pathsep) if part
-    ]
-    os.environ["PYTHONPATH"] = os.pathsep.join(parts)
 
 _BASETEMP_LIMIT = 90
 

@@ -28,8 +28,10 @@ import os
 import shutil
 import tempfile
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from pgci_preprocess.gff_formats import parse_with_adapter
 from pgci_preprocess.toolchain import ToolLocation, find_tool, run_tool
@@ -69,7 +71,7 @@ def available(override: str = "") -> bool:
     return gffread_tool(override).available
 
 
-_OPENERS = {
+_OPENERS: dict[str, Callable[..., Any]] = {
     ".gz": gzip.open,
     ".bz2": bz2.open,
     ".xz": lzma.open,
@@ -80,17 +82,12 @@ def _decompress_to(source: Path, destination: Path) -> None:
     """Stream a compressed file to plain text without loading it in memory."""
 
     suffix = source.suffix.casefold()
-    if suffix == ".gz":
-        with gzip.open(source, "rb") as reader, destination.open("wb") as writer:
-            shutil.copyfileobj(reader, writer, length=8 * 1024 * 1024)
-    elif suffix == ".bz2":
-        with bz2.open(source, "rb") as reader, destination.open("wb") as writer:
-            shutil.copyfileobj(reader, writer, length=8 * 1024 * 1024)
-    elif suffix == ".xz":
-        with lzma.open(source, "rb") as reader, destination.open("wb") as writer:
-            shutil.copyfileobj(reader, writer, length=8 * 1024 * 1024)
-    else:
+    opener = _OPENERS.get(suffix)
+    if opener is None:
         shutil.copyfile(source, destination)
+        return
+    with opener(source, "rb") as reader, destination.open("wb") as writer:
+        shutil.copyfileobj(reader, writer, length=8 * 1024 * 1024)
 
 
 def _stage_plain(source: Path, staging: Path, label: str) -> Path:

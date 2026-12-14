@@ -15,7 +15,11 @@ def _valid_folder(tmp_path: Path, prefix: str = "A") -> Path:
         "A1g0001\tA2g0001\t0.01\t0.1\t0.01\t0.1\n",
         encoding="utf-8",
     )
-    (folder / f"{prefix}.icl").write_text(
+    (folder / f"{prefix}.icl.raw").write_text(
+        "# Alignment 1: score=1 pvalue=0.0 N=2 1&2 plus\nA1g0001 1 A2g0001 1 1\n",
+        encoding="utf-8",
+    )
+    (folder / f"{prefix}.icl.tf").write_text(
         "# Alignment 1: score=1 pvalue=0.0 N=2 1&2 plus\nA1g0001 1 A2g0001 1 1\n",
         encoding="utf-8",
     )
@@ -47,7 +51,7 @@ def test_garbage_ks_fails(tmp_path: Path) -> None:
 
 def test_comment_only_icl_passes(tmp_path: Path) -> None:
     folder = _valid_folder(tmp_path)
-    (folder / "A.icl").write_text("# no alignments\n", encoding="utf-8")
+    (folder / "A.icl.raw").write_text("# no alignments\n", encoding="utf-8")
     assert check_comparison_outputs(folder, "A") == []
 
 
@@ -55,3 +59,17 @@ def test_missing_file_reported(tmp_path: Path) -> None:
     folder = _valid_folder(tmp_path)
     (folder / "A.ks").unlink()
     assert "missing_or_empty:A.ks" in check_comparison_outputs(folder, "A")
+
+
+def test_filtered_icl_required_by_default(tmp_path: Path) -> None:
+    """交付目录里清洗后的共线性也必须在——Ks 就是吃它算出来的。"""
+    folder = _valid_folder(tmp_path)
+    (folder / "A.icl.tf").unlink()
+    assert "missing_or_empty:A.icl.tf" in check_comparison_outputs(folder, "A")
+
+
+def test_keep_tandem_folder_passes_without_filtered_icl(tmp_path: Path) -> None:
+    """--keep-tandem 的结果没有 .icl.tf，显式关掉这一项后应判合格。"""
+    folder = _valid_folder(tmp_path)
+    (folder / "A.icl.tf").unlink()
+    assert check_comparison_outputs(folder, "A", filtered_icl=False) == []

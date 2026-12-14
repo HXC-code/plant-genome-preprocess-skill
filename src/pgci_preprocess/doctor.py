@@ -30,13 +30,23 @@ def _resolve_executable(
     requested: str = "",
     *,
     env_name: str = "",
+    legacy_env_name: str = "",
     candidates: tuple[Path, ...] = (),
 ) -> str:
-    value = requested.strip() or (os.environ.get(env_name, "").strip() if env_name else "")
+    value = requested.strip()
+    if not value and env_name:
+        value = os.environ.get(env_name, "").strip()
+    if not value and legacy_env_name:
+        value = os.environ.get(legacy_env_name, "").strip()
     if value:
         path = Path(value).expanduser()
         if path.is_file():
             return str(path.resolve())
+        if path.is_dir():
+            for candidate_name in ("perl", "perl.exe"):
+                sub = path / candidate_name
+                if sub.is_file():
+                    return str(sub.resolve())
         resolved = shutil.which(value)
         return resolved or ""
     for candidate in candidates:
@@ -51,8 +61,15 @@ def _executable_check(
     requested: str,
     env_name: str,
     candidates: tuple[Path, ...],
+    *,
+    legacy_env_name: str = "",
 ) -> str:
-    resolved = _resolve_executable(requested, env_name=env_name, candidates=candidates)
+    resolved = _resolve_executable(
+        requested,
+        env_name=env_name,
+        legacy_env_name=legacy_env_name,
+        candidates=candidates,
+    )
     if not resolved:
         resolved = shutil.which(name) or ""
     if resolved:
@@ -63,20 +80,48 @@ def _executable_check(
     return resolved
 
 
-def _wgdi_probe(check_name: str, executable: str) -> DoctorCheck:
+def _find_pal2nal() -> Path | None:
+    """Locate pal2nal.pl without importing wgdi at top level."""
+    configured = os.environ.get("WGDI_PAL2NAL") or os.environ.get("PAL2NAL")
+    if configured:
+        path = Path(configured).expanduser()
+        return path.resolve() if path.is_file() else None
+    here = Path(__file__).resolve()
+    candidates: list[Path] = []
+    for index in (2, 3):
+        if len(here.parents) > index:
+            base = here.parents[index]
+            candidates.append(base / "tools" / "pal2nal.v14" / "pal2nal.pl")
+            candidates.append(base / "external" / "pal2nal.v14" / "pal2nal.pl")
+    candidates.append(Path.cwd() / "tools" / "pal2nal.v14" / "pal2nal.pl")
+    candidates.append(Path.cwd() / "code" / "tools" / "pal2nal.v14" / "pal2nal.pl")
+    return next((path for path in candidates if path.is_file()), None)
+
+
+def _wgdi_probe(
+    check_name: str,
+    executable: str,
+    *,
+    python_executable: str = "",
+    bash_executable: str = "",
+) -> DoctorCheck:
     """Run the actual launcher so import and startup failures fail doctor."""
 
     path = Path(executable)
-    command = [executable, "--version"]
-    if path.is_file() and path.suffix.casefold() not in {".exe", ".cmd", ".bat"}:
-        bash = shutil.which("bash")
+    if path.suffix.casefold() == ".py":
+        py_exec = python_executable or sys.executable
+        command = [py_exec, executable, "--version"]
+    elif path.is_file() and path.suffix.casefold() not in {".exe", ".cmd", ".bat"}:
+        bash = bash_executable or shutil.which("bash") or ""
         if not bash:
             return DoctorCheck(
                 check_name,
                 "FAIL",
-                "bash is required to run the WGDI launcher",
+                "bash is required to run non-Python shell launcher",
             )
         command = [bash, executable, "--version"]
+    else:
+        command = [executable, "--version"]
     try:
         completed = subprocess.run(
             command,
@@ -96,6 +141,55 @@ def _wgdi_probe(check_name: str, executable: str) -> DoctorCheck:
         "FAIL",
         f"exit={completed.returncode}: {detail}",
     )
+
+
+def _check_pandas_version(python_exe: Path | None, *, explicit_override: bool) -> DoctorCheck:
+    """Verify pandas 2.x for wgdi==0.75 compatibility."""
+    version_str = ""
+    if python_exe is None or python_exe.resolve() == Path(sys.executable).resolve():
+        try:
+            import pandas as _pd
+            version_str = str(getattr(_pd, "__version__", ""))
+        except ImportError:
+            version_str = ""
+    else:
+        try:
+            done = subprocess.run(
+                [str(python_exe), "-c", "import pandas; print(pandas.__version__)"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            if done.returncode == 0:
+                version_str = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else ""
+        except (OSError, subprocess.SubprocessError):
+            version_str = ""
+    if not version_str:
+        status = "WARN" if explicit_override else "FAIL"
+        return DoctorCheck(
+            "pandas_2x",
+            status,
+            "pandas not found; install locked runtime via requirements-wgdi-validated.txt",
+        )
+    major_token = version_str.split(".", 1)[0]
+    try:
+        major = int(major_token)
+    except ValueError:
+        return DoctorCheck("pandas_2x", "WARN", f"unrecognized pandas version: {version_str}")
+    if major >= 3:
+        return DoctorCheck(
+            "pandas_2x",
+            "FAIL",
+            f"pandas {version_str} breaks wgdi==0.75; install pandas 2.x via requirements-wgdi-validated.txt",
+        )
+    if major < 2:
+        return DoctorCheck(
+            "pandas_2x",
+            "WARN",
+            f"pandas {version_str} is older than validated 2.x; consider requirements-wgdi-validated.txt",
+        )
+    return DoctorCheck("pandas_2x", "PASS", f"pandas {version_str}")
 
 
 def _biopython_interpreters() -> list[str]:
@@ -139,6 +233,7 @@ def run_doctor(
     workflow: str = "preprocess",
     require_gbff: bool = False,
     allow_empty: bool = False,
+    env_only: bool = False,
     executables: dict[str, str] | None = None,
 ) -> dict[str, object]:
     """Inspect a project without creating, installing or modifying anything."""
@@ -200,7 +295,9 @@ def run_doctor(
     species_count = 0
     inventory_path = root / "resources" / "download_inventory.tsv"
     downloads = root / "data" / "downloads"
-    if not root.is_dir():
+    if env_only:
+        checks.append(DoctorCheck("project_root", "PASS", "skipped (--env-only)"))
+    elif not root.is_dir():
         checks.append(DoctorCheck("project_root", "FAIL", str(root)))
     else:
         checks.append(DoctorCheck("project_root", "PASS", str(root)))
@@ -315,7 +412,7 @@ def run_doctor(
             except (OSError, csv.Error, ValueError, SpeciesNamingError) as exc:
                 checks.append(DoctorCheck("inventory_parse", "FAIL", str(exc)))
 
-    if workflow != "preprocess":
+    if overrides.get("bash"):
         bash_candidates = (
             root.parent / "bin" / "bash",
             root / "bin" / "bash",
@@ -345,30 +442,80 @@ def run_doctor(
             (),
         )
     if workflow in {"wgdi", "full"}:
-        wgdi = _executable_check(
-            checks,
-            "wgdi",
-            overrides.get("wgdi", ""),
-            "WGDI",
-            (root / "bin" / "wgdi", root.parent / "bin" / "wgdi"),
-        )
-        if wgdi:
-            checks.append(_wgdi_probe("wgdi_probe", wgdi))
-        for name in ("muscle", "yn00"):
-            _executable_check(
+        explicit_wgdi = overrides.get("wgdi", "").strip() or os.environ.get("WGDI", "").strip()
+        wgdi_py: Path | None = None
+        if explicit_wgdi:
+            wgdi = _executable_check(
                 checks,
-                name,
-                overrides.get(name, ""),
-                name.upper(),
-                (),
+                "wgdi",
+                overrides.get("wgdi", ""),
+                "WGDI",
+                (root / "bin" / "wgdi", root.parent / "bin" / "wgdi"),
             )
+            if wgdi:
+                checks.append(
+                    _wgdi_probe(
+                        "wgdi_probe",
+                        wgdi,
+                        bash_executable=overrides.get("bash", ""),
+                    )
+                )
+        else:
+            from pgci_preprocess import wgdi_run
+
+            entry = wgdi_run.WGDI_ENTRY
+            try:
+                wgdi_py = wgdi_run.resolve_python()
+            except SystemExit as exc:
+                checks.append(DoctorCheck("wgdi", "FAIL", str(exc)))
+            else:
+                if entry.is_file():
+                    checks.append(DoctorCheck("wgdi", "PASS", f"{entry} ({wgdi_py})"))
+                    checks.append(
+                        _wgdi_probe(
+                            "wgdi_probe",
+                            str(entry),
+                            python_executable=str(wgdi_py),
+                        )
+                    )
+                else:
+                    checks.append(DoctorCheck("wgdi", "FAIL", f"missing entry: {entry}"))
+        checks.append(_check_pandas_version(wgdi_py, explicit_override=bool(explicit_wgdi)))
+        _executable_check(
+            checks,
+            "muscle",
+            overrides.get("muscle", ""),
+            "WGDI_MUSCLE",
+            (),
+            legacy_env_name="MUSCLE",
+        )
+        _executable_check(
+            checks,
+            "yn00",
+            overrides.get("yn00", ""),
+            "WGDI_YN00",
+            (),
+            legacy_env_name="YN00",
+        )
         _executable_check(
             checks,
             "perl",
             overrides.get("perl", ""),
-            "PERL",
+            "WGDI_PERL_BIN",
             (),
+            legacy_env_name="PERL",
         )
+        pal2nal = _find_pal2nal()
+        if pal2nal is not None:
+            checks.append(DoctorCheck("pal2nal", "PASS", str(pal2nal)))
+        else:
+            checks.append(
+                DoctorCheck(
+                    "pal2nal",
+                    "WARN",
+                    "not installed (required for -ks); run python pipeline/code/tools/install_pal2nal.py or set WGDI_PAL2NAL",
+                )
+            )
 
     counts = {
         status: sum(1 for check in checks if check.status == status)

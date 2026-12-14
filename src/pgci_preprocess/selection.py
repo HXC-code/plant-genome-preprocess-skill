@@ -158,3 +158,4 @@ def select_analysis_sequences(
         len(eligible) + len(excluded_scaffolds),
         len(excluded_scaffolds),
     )
+

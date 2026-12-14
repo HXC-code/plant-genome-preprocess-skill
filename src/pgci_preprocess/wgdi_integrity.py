@@ -7,7 +7,7 @@ false-failing legitimate header-only / zero-block results:
 
 * PNG products must carry the PNG magic bytes (definitive).
 * ``.ks`` must have a tab-separated header containing a ``ks_`` column.
-* ``.icl`` must contain alignment blocks (or be comment-only).
+* ``.icl.raw`` / ``.icl.tf`` must contain alignment blocks (or be comment-only).
 * ``.bi.csv`` / ``.bi.c.csv`` must have the comma-separated ``id,...`` header
   (header-only is allowed: tandem removal can yield zero blocks).
 
@@ -69,8 +69,22 @@ def _check_bi_csv(path: Path) -> str:
     return ""
 
 
-def check_comparison_outputs(folder: Path, prefix: str) -> list[str]:
-    """Return a list of integrity problems for one comparison's 8 products."""
+def check_comparison_outputs(
+    folder: Path,
+    prefix: str,
+    *,
+    filtered_icl: bool = True,
+    inter_species: bool = False,
+) -> list[str]:
+    """Return a list of integrity problems for one comparison's products.
+
+    ``filtered_icl`` 默认要求 ``.icl.tf``：区块层清洗开着时，交付目录里完全原始的
+    ``.icl.raw`` 与两层都清洗过的 ``.icl.tf`` 都必须在。``--keep-tandem`` 跑出来的
+    结果没有后者，把它关掉即可。``inter_species=True`` 时检查种间比较的 ``.icl``
+    （无 ``.icl.raw``/``.icl.tf`` 区分）。
+
+    返回空列表表示通过；本函数不抛异常，调用方必须检查返回值。
+    """
 
     folder = Path(folder)
     specs: list[tuple[str, Callable[[Path], str]]] = [
@@ -79,10 +93,15 @@ def check_comparison_outputs(folder: Path, prefix: str) -> list[str]:
         (f"{prefix}.kp.png", _check_png),
         (f"{prefix}.pf.png", _check_png),
         (f"{prefix}.ks", _check_ks),
-        (f"{prefix}.icl", _check_icl),
         (f"{prefix}.bi.csv", _check_bi_csv),
         (f"{prefix}.bi.c.csv", _check_bi_csv),
     ]
+    if inter_species:
+        specs.append((f"{prefix}.icl", _check_icl))
+    else:
+        specs.append((f"{prefix}.icl.raw", _check_icl))
+        if filtered_icl:
+            specs.append((f"{prefix}.icl.tf", _check_icl))
     problems: list[str] = []
     for name, checker in specs:
         path = folder / name

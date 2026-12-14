@@ -1,4 +1,4 @@
 interface:
-  display_name: "Plant Genome WGDI Pipeline"
-  short_description: "Build and compare plant genome WGDI inputs"
-  default_prompt: "Use $plant-genome-wgdi-pipeline to audit plant inputs, build validated WGDI bundles, and run synteny analysis."
+  display_name: "Plant Genome WGD Pipeline"
+  short_description: "Interactive preprocessing, DIAMOND, WGDI dotplot & Ks pipeline (Steps 2-4)"
+  default_prompt: "Use $plant-genome-wgdi-pipeline to inspect my plant genome data, build validated WGDI four-file bundles, and run all-species self-comparison or human-selected inter-species WGDI/Ks analysis."

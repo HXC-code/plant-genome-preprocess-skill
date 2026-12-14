@@ -96,3 +96,4 @@ bitscore
 ```
 
 No header row. Query and subject IDs must exist in the selected WGDI bundle.
+

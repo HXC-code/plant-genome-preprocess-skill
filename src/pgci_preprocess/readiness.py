@@ -80,8 +80,8 @@ def read_species_readiness(
     """
 
     root = Path(project_root)
-    data_path = Path(data_root) if data_root is not None else None
-    for qc_path in _qc_candidates(root, species_id, data_path):
+    resolved_data_root = Path(data_root) if data_root is not None else None
+    for qc_path in _qc_candidates(root, species_id, resolved_data_root):
         if not qc_path.is_file():
             continue
         try:

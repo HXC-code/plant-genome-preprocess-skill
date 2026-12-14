@@ -1,13 +1,13 @@
 # Third-Party Notices
 
 The **release archive** does not redistribute the WGDI source tree or the
-external bioinformatics executables. They are installed separately by the user
-or by the bootstrap scripts.
+external bioinformatics executables. WGDI 0.75 is installed from PyPI through
+`requirements-wgdi-validated.txt`; lab-specific fixes are applied at runtime by
+`pgci_preprocess.wgdi_compat` (no vendored WGDI copy since 4.0.0).
 
-This lab working tree additionally keeps two vendored copies so offline runs
-are reproducible: `vendor/wgdi` (WGDI 0.75) and `code/tools/pal2nal.v14`
-(PAL2NAL v14). They are not part of a release archive; remove both before
-publishing one. Their upstream terms apply while they remain here.
+This lab working tree may keep a local `code/tools/pal2nal.v14` (PAL2NAL v14)
+installed by `code/tools/install_pal2nal.py`. It is not part of a release
+archive. Its upstream terms apply while it remains here.
 
 ## Python runtime
 

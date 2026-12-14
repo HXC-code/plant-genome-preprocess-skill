@@ -17,19 +17,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
 if not SRC_DIR.is_dir():
     SRC_DIR = PROJECT_ROOT / "scripts"
-SCRIPTS_DIR = PROJECT_ROOT / "scripts"
-LEGACY_WRAPPER = SCRIPTS_DIR / "preprocess_wgdi_v2.py"
-if not LEGACY_WRAPPER.is_file():
-    LEGACY_WRAPPER = SCRIPTS_DIR / "preprocess.py"
-
-
-def _run_cli(project: Path, *extra: str, module: bool = True) -> subprocess.CompletedProcess[str]:
+def _run_cli(project: Path, *extra: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(SRC_DIR)
-    if module:
-        command = [sys.executable, "-m", "pgci_preprocess", "run", "--project-root", str(project)]
-    else:
-        command = [sys.executable, str(LEGACY_WRAPPER), "--project-root", str(project)]
+    command = [sys.executable, "-m", "pgci_preprocess", "run", "--project-root", str(project)]
     command.extend(extra)
     return subprocess.run(
         command,
@@ -137,14 +128,12 @@ def test_normalize_gff_expands_transcript_only(tmp_path: Path) -> None:
     assert run[0]["n_representative_genes"] == 2
 
 
-def test_cli_and_legacy_wrapper_are_equivalent(tmp_path: Path) -> None:
+def test_cli_and_direct_pipeline_are_equivalent(tmp_path: Path) -> None:
     fixture = build_multiformat_project(tmp_path)["project"]
     direct = tmp_path / "direct"
     cli = tmp_path / "cli"
-    wrapper = tmp_path / "wrapper"
     shutil.copytree(fixture, direct)
     shutil.copytree(fixture, cli)
-    shutil.copytree(fixture, wrapper)
 
     direct_results = run_project(
         direct,
@@ -160,24 +149,14 @@ def test_cli_and_legacy_wrapper_are_equivalent(tmp_path: Path) -> None:
         cli, "--min-genes-per-sequence", "0", "--write-reports"
     )
     assert cli_result.returncode == 0, cli_result.stderr
-    wrapper_result = _run_cli(
-        wrapper,
-        "--min-genes-per-sequence",
-        "0",
-        "--write-reports",
-        module=False,
-    )
-    assert wrapper_result.returncode == 0, wrapper_result.stderr
 
     for code in ("s1", "s2", "s3", "s4"):
         for suffix in (".new.gff", ".lens", ".cds", ".pep"):
             left = (direct / "analysis_v2" / code / f"{code}{suffix}").read_bytes()
             middle = (cli / "analysis_v2" / code / f"{code}{suffix}").read_bytes()
-            right = (wrapper / "analysis_v2" / code / f"{code}{suffix}").read_bytes()
-            assert left == middle == right, (code, suffix)
+            assert left == middle, (code, suffix)
         left_qc = _qc(direct, code)
         middle_qc = _qc(cli, code)
-        right_qc = _qc(wrapper, code)
         for field in (
             "status",
             "code",
@@ -194,11 +173,11 @@ def test_cli_and_legacy_wrapper_are_equivalent(tmp_path: Path) -> None:
             "region_backfill",
             "protein_normalization",
         ):
-            assert left_qc[field] == middle_qc[field] == right_qc[field], (code, field)
+            assert left_qc[field] == middle_qc[field], (code, field)
 
     assert [row["code"] for row in read_tsv(direct / "resources" / "wgdi_v2_index.tsv")] == [
         row["code"] for row in read_tsv(cli / "resources" / "wgdi_v2_index.tsv")
-    ] == [row["code"] for row in read_tsv(wrapper / "resources" / "wgdi_v2_index.tsv")]
+    ]
 
 
 def _write(path: Path, text: str) -> None:

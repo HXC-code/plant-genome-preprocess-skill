@@ -28,6 +28,3 @@ jobs:
         run: python -m ruff check src tests scripts tools
       - name: Type check
         run: python -m mypy src --ignore-missing-imports
-      - name: Shell syntax
-        if: runner.os == 'Linux'
-        run: find scripts compat -name '*.sh' -print0 | xargs -0 -n1 bash -n

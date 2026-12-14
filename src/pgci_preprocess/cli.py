@@ -66,6 +66,30 @@ COMMANDS = {
     "migrate-species-names",
     "migrate-artifacts",
     "check-names",
+    "scan",
+    "wgdi-run",
+    "dotplot",
+    "ks",
+    "prepare-batch",
+    "filter-tandem",
+    "filter-tandem-pairs",
+    "filter-icl",
+    "inspect",
+    "preprocess-species",
+}
+
+#: 委托型子命令：直接转发给模块自己的 argparse，旗标与帮助零重复维护。
+_DELEGATED_COMMANDS = {
+    "scan": ("pgci_preprocess.scan", "main"),
+    "wgdi-run": ("pgci_preprocess.wgdi_run", "main"),
+    "dotplot": ("pgci_preprocess.wgdi_run", "main"),
+    "ks": ("pgci_preprocess.wgdi_run", "main"),
+    "prepare-batch": ("pgci_preprocess.batch_driver", "main"),
+    "filter-tandem": ("pgci_preprocess.tandem", "filter_tandem_main"),
+    "filter-tandem-pairs": ("pgci_preprocess.tandem", "filter_tandem_pairs_main"),
+    "filter-icl": ("pgci_preprocess.tandem", "filter_icl_main"),
+    "inspect": ("pgci_preprocess.quick_prepare", "inspect_main"),
+    "preprocess-species": ("pgci_preprocess.quick_prepare", "preprocess_species_main"),
 }
 def _default_project_root() -> Path:
     """Locate the project root without assuming code lives inside it.
@@ -164,6 +188,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor.add_argument("--require-gbff", action="store_true")
     doctor.add_argument("--allow-empty", action="store_true")
+    doctor.add_argument(
+        "--env-only",
+        action="store_true",
+        help="Check Python and external workflow tools only; skip project directory checks.",
+    )
     doctor.add_argument("--json", action="store_true")
     doctor.add_argument("--output", type=Path, help="Also write the rendered report to this file.")
     for name in ("diamond", "blastp", "makeblastdb", "wgdi", "bash", "muscle", "yn00", "perl"):
@@ -433,10 +462,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     integrity = sub.add_parser(
         "check-wgdi-outputs",
-        help="Content-integrity check of one comparison's 8 WGDI products.",
+        help="Content-integrity check of one comparison's WGDI products.",
     )
     integrity.add_argument("--folder", type=Path, required=True)
     integrity.add_argument("--prefix", required=True)
+    integrity.add_argument(
+        "--no-filtered-icl",
+        action="store_true",
+        help="不要求 .icl.tf（--keep-tandem 跑出来的结果没有这一份）",
+    )
+    integrity.add_argument(
+        "--inter-species",
+        action="store_true",
+        help="种间比较产物检查（要求 .icl 而非 .icl.raw / .icl.tf）",
+    )
     integrity.set_defaults(func=_cmd_check_wgdi_outputs)
 
     batch = sub.add_parser(
@@ -631,6 +670,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         workflow=args.workflow,
         require_gbff=args.require_gbff,
         allow_empty=args.allow_empty,
+        env_only=args.env_only,
         executables=overrides,
     )
     if args.json:
@@ -702,8 +742,7 @@ def _cmd_toolchain(args: argparse.Namespace) -> int:
         return 0
     print(f"wsl_available: {str(report['wsl_available']).lower()}")
     tools = report.get("tools")
-    tools = tools if isinstance(tools, list) else []
-    for entry in tools:
+    for entry in (tools if isinstance(tools, list) else []):
         if entry["available"]:
             where = f"WSL:{entry['distro']}" if entry["kind"] == "wsl" else "native"
             print(f"PASS {entry['name']:<12}{where:<12}{entry['path']}")
@@ -908,7 +947,12 @@ def _cmd_readiness(args: argparse.Namespace) -> int:
 
 
 def _cmd_check_wgdi_outputs(args: argparse.Namespace) -> int:
-    problems = check_comparison_outputs(args.folder, args.prefix)
+    problems = check_comparison_outputs(
+        args.folder,
+        args.prefix,
+        filtered_icl=not args.no_filtered_icl,
+        inter_species=args.inter_species,
+    )
     for problem in problems:
         print(problem)
     return 1 if problems else 0
@@ -1136,6 +1180,15 @@ def _cmd_check_names(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in _DELEGATED_COMMANDS:
+        import importlib
+
+        module_name, func_name = _DELEGATED_COMMANDS[argv[0]]
+        module = importlib.import_module(module_name)
+        rest = argv[1:]
+        if argv[0] in {"dotplot", "ks"}:
+            rest = ["--stage", argv[0], *rest]
+        return int(getattr(module, func_name)(rest))
     if argv and argv[0] not in COMMANDS and not argv[0].startswith("-"):
         print(f"ERROR: unknown command {argv[0]!r}; choose from {', '.join(sorted(COMMANDS))}", file=sys.stderr)
         return 2

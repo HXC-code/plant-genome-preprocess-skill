@@ -68,3 +68,4 @@ The validator verifies preprocessing structure and integrity. It does not prove:
 - suitability for a particular phylogenetic or WGD question.
 
 Those require separate biological QC and scientific review.
+

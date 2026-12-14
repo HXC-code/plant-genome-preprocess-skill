@@ -4,13 +4,14 @@ import csv
 import hashlib
 import json
 import os
+import time
 import re
 import shutil
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Mapping
 
 from pgci_preprocess.artifact_naming import (
     ANALYSIS_REQUIRED_SUFFIXES,
@@ -356,7 +357,15 @@ def _remove_staging(path: Path, parent: Path) -> None:
     if path.parent != parent or not path.name.startswith("."):
         raise ValueError(f"refusing to remove unexpected staging path: {path}")
     if path.exists():
-        shutil.rmtree(path)
+        # Windows 上杀毒/索引服务会短暂锁住刚写入的文件，rmtree 需要重试。
+        for attempt in range(5):
+            try:
+                shutil.rmtree(path)
+                return
+            except OSError:
+                if attempt == 4 or not path.exists():
+                    raise
+                time.sleep(0.2 * (attempt + 1))
 
 
 def _replace_directory(staging: Path, destination: Path, overwrite: bool) -> None:
@@ -959,9 +968,8 @@ def process_species(species: SpeciesInput, options: PipelineOptions) -> dict[str
             clean_staging,
             analysis_staging,
         )
-        if clean_final is None:
-            if clean_staging is not None:
-                _remove_staging(clean_staging, analysis_root)
+        if clean_final is None and clean_staging is not None:
+            _remove_staging(clean_staging, analysis_root)
         if clean_staging is not None and clean_final is not None:
             _replace_directory(clean_staging, clean_final, options.overwrite)
         _replace_directory(analysis_staging, analysis_final, options.overwrite)
