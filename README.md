@@ -1,9 +1,9 @@
 # 植物基因组 WGD 分析流水线技能（`plant-genome-wgdi-pipeline` v4.2.0）
 
-一个面向植物比较基因组学与全基因组加倍（WGD）分析的 **AI Agent Skill + 可复现 Python CLI（`pgci-preprocess`）**，完整覆盖标准流程的 **第 2、3、4 步**：
+一个面向植物比较基因组学与全基因组加倍（WGD）分析的AI Agent Skill：
 
 1. **第 2 步 — 数据预处理与质控（四件套生成）**：将原始 `GFF/GFF3`、`GTF`、`GBFF/GenBank` 或 `基因组 FASTA + GFF` 规范化为可审计、经校验的 WGDI 四件套（`{Code}.pep`、`{Code}.cds`、`{Code}.new.gff`、`{Code}.lens`）。
-2. **第 3 步 — DIAMOND 同源序列比对**：运行 `very-sensitive`（`E-value 1e-5`）序列比对，同时支持**全部物种的种内自比对**与**人工选定物种对（A vs B）的种间比对**。
+2. **第 3 步 — DIAMOND 同源序列比对**：运行 `very-sensitive`（`E-value 1e-5`）序列比对。
 3. **第 4 步 — WGDI 共线性、Ks 与峰值拟合**：自动执行点图（`-d`）、共线性（`-icl`）、分片 `NG86`/`YN00` Ks 计算（`-ks`）、区块信息（`-bi`）、同源对应（`-c`）、区块 Ks 图（`-bk`）、Ks 峰图（`-kp`）及高斯峰值拟合（`-pf`）。
 
 ---
@@ -19,7 +19,7 @@
   - **种间比对（A vs B）**：强制由**人工显式挑选**具体对比物种对（`--pair A:B` 或 `pairs.tsv`），不自动盲目跑全组合。
 
 ### 2. 串联重复三层清洗与双 `.icl` 产物机制
-针对分析中“既要保留原始未清洗的 `.icl`，又要使用清洗后的 `.icl` 跑点图与 Ks”的要求，种内自比对阶段默认开启三层串联重复清洗：
+保留原始未清洗的 `.icl`，使用清洗后的 `.icl` 完成点图与 Ks”：
 
 | 层级 | 输入/作用对象 | 生成/输出文件 | 实际用途 |
 | --- | --- | --- | --- |
@@ -28,13 +28,13 @@
 | **区块层（提前落点）** | 工作目录 `{Code}.icl` | **`{Code}.icl.tf`** | 按同染色体基因序差 `≤ 200` 整块剔除串联重复区块，**喂给 `-ks` 与 `-bi`**（使 `.ks` 从源头不含串联对） |
 | **区块层（复核）+ WGDI 内建** | `{Code}.bi.csv` | `{Code}.bi.tf.csv` | 幂等复核并同步传递 `--remove-tandem`，**喂给 `-c`、`-bk`、`-kp` 与 `-pf`（peaksfit）** |
 
-> 无论运行 `--stage icl`、`--stage ks` 还是 `--stage all`，程序都会**同时生成并发布 `{Code}.icl.raw`（未清洗）与 `{Code}.icl.tf`（已清洗）**。种间比对（`A vs B`）则自动关闭串联重复过滤（`tandem = true`），产出 `{A}_vs_{B}.icl`。
+> 无论运行 `--stage icl`、`--stage ks` 还是 `--stage all`，程序都会**同时生成并发布 `{Code}.icl.raw`（未清洗）与 `{Code}.icl.tf`（已清洗）**。
 
 ---
 
 ## 环境安装与自检（仅需一次）
 
-要求 **Python ≥ 3.11**（`pandas` 必须为 **2.x**，`pandas 3.x` 会破坏 `wgdi==0.75`）。
+要求 **Python ≥ 3.11**。
 
 ```powershell
 git clone https://github.com/HXC-code/plant-genome-preprocess-skill.git
@@ -125,7 +125,7 @@ plant-genome-preprocess-skill/
 ├── CHANGELOG.md                      # 版本变更记录
 ├── pyproject.toml                    # 包配置与依赖声明
 ├── requirements-wgdi-validated.txt   # 已验证的 WGDI 运行时钉版依赖
-├── agents/openai.yaml                # Codex/Agent Skill 元数据
+├── agents/openai.yaml                # Codex/Agent Skill元数据
 ├── bin/wgdi_entry.py                 # WGDI 统一启动入口（wgdi==0.75 + compat 补丁）
 ├── src/pgci_preprocess/              # 核心源码（预处理 / inspect / scan / wgdi_run / tandem / compat）
 ├── scripts/                          # 兼容入口薄壳
