@@ -2,13 +2,11 @@
 
 一个面向植物比较基因组学与全基因组加倍（WGD）分析的AI Agent Skill：
 
-1. **第 2 步 — 数据预处理与质控（四件套生成）**：将原始 `GFF/GFF3`、`GTF`、`GBFF/GenBank` 或 `基因组 FASTA + GFF` 规范化为可审计、经校验的 WGDI 四件套（`{Code}.pep`、`{Code}.cds`、`{Code}.new.gff`、`{Code}.lens`）。
-2. **第 3 步 — DIAMOND 同源序列比对**：运行 `very-sensitive`（`E-value 1e-5`）序列比对。
-3. **第 4 步 — WGDI 共线性、Ks 与峰值拟合**：自动执行点图（`-d`）、共线性（`-icl`）、分片 `NG86`/`YN00` Ks 计算（`-ks`）、区块信息（`-bi`）、同源对应（`-c`）、区块 Ks 图（`-bk`）、Ks 峰图（`-kp`）及高斯峰值拟合（`-pf`）。
+1.数据预处理与质控（四件套生成）**：将原始 `GFF/GFF3`、`GTF`、`GBFF/GenBank` 或 `基因组 FASTA + GFF` 规范化为可审计、经校验的 WGDI 四件套（`{Code}.pep`、`{Code}.cds`、`{Code}.new.gff`、`{Code}.lens`）。
+2.DIAMOND 同源序列比对**：运行 `very-sensitive`（`E-value 1e-5`）序列比对。
+3.WGDI 共线性、Ks 与峰值拟合**：自动执行点图（`-d`）、共线性（`-icl`）、分片 `NG86`/`YN00` Ks 计算（`-ks`）、区块信息（`-bi`）、同源对应（`-c`）、区块 Ks 图（`-bk`）、Ks 峰图（`-kp`）及高斯峰值拟合（`-pf`）。
 
 ---
-
-## 核心特性
 
 ### 1. 面向 AI 调用的交互确认引导
 当 Claude Code、Cursor、Codex、Antigravity、WorkBuddy 等 AI 助手调用本技能时，由于未知用户数据的存放位置与分析意图，技能会引导 AI 按三步交互执行：
