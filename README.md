@@ -1,73 +1,152 @@
-# plant-genome-wgdi-pipeline (v4.2.0)
+# 植物基因组 WGD 分析流水线技能（`plant-genome-wgdi-pipeline` v4.2.0）
 
-An AI Agent Skill & reproducible Python CLI (`pgci-preprocess`) for **plant genome WGD analysis Steps 2–4**:
+一个面向植物比较基因组学与全基因组加倍（WGD）分析的 **AI Agent Skill + 可复现 Python CLI（`pgci-preprocess`）**，完整覆盖标准流程的 **第 2、3、4 步**：
 
-1. **Step 2 — Annotation & Sequence Preprocessing**: Normalize GFF/GFF3, GTF, GBFF/GenBank, or genome + GFF into validated WGDI four-file bundles (`{Code}.pep`, `{Code}.cds`, `{Code}.new.gff`, `{Code}.lens`).
-2. **Step 3 — Homologous Sequence Alignment (DIAMOND)**: Build protein databases and run `very-sensitive` (`1e-5`) alignments for both **all-species self-comparison** and **human-selected inter-species (`A vs B`) comparison**.
-3. **Step 4 — WGDI Collinearity, Ks & Peak Fitting**: Generate dotplots (`-d`), collinearity (`-icl`), sharded `NG86`/`YN00` Ks (`-ks`), block info (`-bi`), correspondence (`-c`), block-Ks (`-bk`), Ks peaks (`-kp`), and Gaussian peak fitting (`-pf`) with three-layer tandem repeat cleaning for self-comparisons (publishing both raw uncleaned `.icl.raw` and tandem-cleaned `.icl.tf` used for Ks & peak fitting).
+1. **第 2 步 — 数据预处理与质控（四件套生成）**：将原始 `GFF/GFF3`、`GTF`、`GBFF/GenBank` 或 `基因组 FASTA + GFF` 规范化为可审计、经校验的 WGDI 四件套（`{Code}.pep`、`{Code}.cds`、`{Code}.new.gff`、`{Code}.lens`）。
+2. **第 3 步 — DIAMOND 同源序列比对**：运行 `very-sensitive`（`E-value 1e-5`）序列比对，同时支持**全部物种的种内自比对**与**人工选定物种对（A vs B）的种间比对**。
+3. **第 4 步 — WGDI 共线性、Ks 与峰值拟合**：自动执行点图（`-d`）、共线性（`-icl`）、分片 `NG86`/`YN00` Ks 计算（`-ks`）、区块信息（`-bi`）、同源对应（`-c`）、区块 Ks 图（`-bk`）、Ks 峰图（`-kp`）及高斯峰值拟合（`-pf`）。
 
-## Interactive AI Behavior
+---
 
-When invoked as an Agent Skill (Claude Code, Cursor, Codex, Antigravity, WorkBuddy, etc.), the agent is instructed to:
-1. **Ask first** where your input data and desired output folder live before running any compute step.
-2. **Run read-only preflight checks** (`doctor --workflow full --env-only` and `inspect --path <dir>`) to check tools (`diamond`, `muscle`, `yn00`, `perl`, `pal2nal`, `pandas 2.x`) and detect whether your data is raw or already preprocessed.
-3. **Require explicit human confirmation**:
-   - **Self-comparison** runs across all discovered species by default after confirming the `--dry-run` list.
-   - **Inter-species comparison (`A vs B`)** always prompts you to explicitly pick specific pairs (`--pair A:B` or `pairs.tsv`) and never auto-runs all $N(N-1)/2$ combinations.
+## 核心特性
 
-## Quick Installation
+### 1. 面向 AI 调用的交互确认引导
+当 Claude Code、Cursor、Codex、Antigravity、WorkBuddy 等 AI 助手调用本技能时，由于未知用户数据的存放位置与分析意图，技能会引导 AI 按三步交互执行：
+- **先弹窗提问确认**：确认本次要跑的步骤（2 / 3–4 自比对 / 3–4 种间比对 / 全流程）、输入目录和输出目录。
+- **只读预检与探查**：自动运行 `doctor --workflow full --env-only` 检查运行环境，并用 `inspect` 识别目录里是原始下载文件还是现成四件套。
+- **预览确认后再运行**：
+  - **种内自比对**：默认对扫描到的**全部**合格物种运行，展示 `--dry-run` 清单供确认。
+  - **种间比对（A vs B）**：强制由**人工显式挑选**具体对比物种对（`--pair A:B` 或 `pairs.tsv`），不自动盲目跑全组合。
 
-```bash
+### 2. 串联重复三层清洗与双 `.icl` 产物机制
+针对分析中“既要保留原始未清洗的 `.icl`，又要使用清洗后的 `.icl` 跑点图与 Ks”的要求，种内自比对阶段默认开启三层串联重复清洗：
+
+| 层级 | 输入/作用对象 | 生成/输出文件 | 实际用途 |
+| --- | --- | --- | --- |
+| **原始保留** | 未清洗 `{Code}.blast` | **`{Code}.icl.raw`** | 保留所有串联重复的原始共线性文件，用于对照清洗前后差异 |
+| **源头基因对层** | `{Code}.blast` + `{Code}.new.gff` | `{Code}.blast.tf` | 剔除同染色体相邻串联同源对，**直接喂给点图（`-d`）、共线性（`-icl`）与 `-bi`** |
+| **区块层（提前落点）** | 工作目录 `{Code}.icl` | **`{Code}.icl.tf`** | 按同染色体基因序差 `≤ 200` 整块剔除串联重复区块，**喂给 `-ks` 与 `-bi`**（使 `.ks` 从源头不含串联对） |
+| **区块层（复核）+ WGDI 内建** | `{Code}.bi.csv` | `{Code}.bi.tf.csv` | 幂等复核并同步传递 `--remove-tandem`，**喂给 `-c`、`-bk`、`-kp` 与 `-pf`（peaksfit）** |
+
+> 无论运行 `--stage icl`、`--stage ks` 还是 `--stage all`，程序都会**同时生成并发布 `{Code}.icl.raw`（未清洗）与 `{Code}.icl.tf`（已清洗）**。种间比对（`A vs B`）则自动关闭串联重复过滤（`tandem = true`），产出 `{A}_vs_{B}.icl`。
+
+---
+
+## 环境安装与自检（仅需一次）
+
+要求 **Python ≥ 3.11**（`pandas` 必须为 **2.x**，`pandas 3.x` 会破坏 `wgdi==0.75`）。
+
+```powershell
 git clone https://github.com/HXC-code/plant-genome-preprocess-skill.git
 cd plant-genome-preprocess-skill
 
-# 1. Install the CLI package (add [gbff] if converting GenBank/GBFF files)
+# 1. 安装预处理与流水线 CLI（如需处理 GBFF/GenBank 请保留 [gbff]）
 pip install -e ".[gbff]"
 
-# 2. Install locked WGDI runtime (wgdi==0.75 + pandas 2.x)
+# 2. 安装经过等价性验证的锁定 WGDI 运行时（wgdi==0.75 + pandas 2.x）
 pip install -r requirements-wgdi-validated.txt
 
-# 3. Install PAL2NAL v14 (from official source with SHA-256 verification)
+# 3. 从官方源安装 PAL2NAL v14（自动做 SHA-256 校验，-ks 阶段必需）
 python tools/install_pal2nal.py
 
-# 4. Verify environment
+# 4. 运行只读环境体检
 python -m pgci_preprocess doctor --workflow full --env-only
 ```
 
-External tools needed on `PATH` (or via `DIAMOND`, `WGDI_MUSCLE`, `WGDI_YN00`, `WGDI_PERL_BIN`): `diamond`, `muscle`, `yn00` (PAML), and `perl`.
+外部依赖工具（加入系统 `PATH`，或通过对应环境变量指定）：
+- `diamond`（环境变量 `DIAMOND`）
+- `muscle`（环境变量 `WGDI_MUSCLE`）
+- PAML `yn00`（环境变量 `WGDI_YN00`）
+- `perl`（环境变量 `WGDI_PERL_BIN`）
 
-## Quick CLI Usage
+---
 
-```bash
-# Inspect an unfamiliar directory (read-only)
-python -m pgci_preprocess inspect --path /path/to/my_data
+## 快速上手
 
-# Step 2: Preprocess a single species into a validated WGDI 4-file bundle
-python -m pgci_preprocess preprocess-species \
-  --species "Arabidopsis thaliana" \
-  --input-dir /path/to/raw_ath \
-  --output-dir /path/to/processed
+### 1. 只读探查任意数据目录
+```powershell
+python -m pgci_preprocess inspect --path <你的数据目录>
+```
 
-# Steps 3 & 4 (Self-comparison across all species in --data-root)
-# Outputs both {Code}.icl.raw (uncleaned) and {Code}.icl.tf (tandem-cleaned) + dotplot/Ks/peaksfit
-python -m pgci_preprocess wgdi-run \
-  --data-root /path/to/processed \
-  --output-dir /path/to/wgd_results \
+### 2. 第 2 步：单物种预处理（支持 GFF/GTF/GBFF/genome+GFF 自动派生）
+```powershell
+python -m pgci_preprocess preprocess-species `
+  --species "Arabidopsis thaliana" `
+  --input-dir <原始物种目录> `
+  --output-dir <四件套输出目录>
+```
+> 若要使用多物种项目制管理或总表批处理，请查阅 [references/prepare.md](references/prepare.md)。
+
+### 3. 第 3–4 步：种内自比对（默认全量物种）
+```powershell
+# 预览将要处理的全部物种
+python -m pgci_preprocess wgdi-run --data-root <四件套目录> --output-dir <WGD输出目录> --dry-run
+
+# 全链运行：DIAMOND 自比对 → 点图 → 双份 icl → 分片 Ks → peaksfit
+python -m pgci_preprocess wgdi-run `
+  --data-root <四件套目录> `
+  --output-dir <WGD输出目录> `
   --stage all --workers 4 --threads 4 --shards 4
+```
 
-# Steps 3 & 4 (Inter-species comparison for human-selected pairs only)
-python -m pgci_preprocess wgdi-run \
-  --data-root /path/to/processed \
-  --output-dir /path/to/wgd_results \
-  --pair Ath:Osa \
+### 4. 第 3–4 步：种间比对（仅限人工选定物种对 A:B）
+```powershell
+# 预览人工挑选的物种对（也可用 --pairs-file pairs.tsv 传入两列清单）
+python -m pgci_preprocess wgdi-run --data-root <四件套目录> --pair Ath:Osa --pair Ath:Vvi --dry-run
+
+# 执行种间比对与 Ks 分析
+python -m pgci_preprocess wgdi-run `
+  --data-root <四件套目录> `
+  --output-dir <WGD输出目录> `
+  --pair Ath:Osa `
   --stage all --workers 2 --threads 4 --shards 4
 ```
 
-## Installing as an Agent Skill
+---
 
-Copy or symlink this repository into your agent's skills directory (for example `~/.cursor/skills/plant-genome-wgdi-pipeline/` or `~/.codex/skills/plant-genome-wgdi-pipeline/`).
+## 输出产物清单
 
-## License & Third-Party Notices
+- **种内自比对（`<输出目录>/<Code>/` 下共 11 个文件）**：
+  - 点图与共线性：`{Code}.png`、`{Code}.icl.raw`（未清洗）、`{Code}.icl.tf`（串联清洗后）
+  - Ks 与拟合图：`{Code}.ks`、`{Code}.bi.csv`、`{Code}.bi.tf.csv`、`{Code}.bi.c.csv`、`{Code}.bk.png`、`{Code}.kp.png`、`{Code}.pf.png`、`{Code}.ks_summary.tsv`
+  - 验收命令：`python -m pgci_preprocess check-wgdi-outputs --folder <结果目录> --prefix <Code>`
+- **种间比对（`<输出目录>/pairs/<A>_vs_<B>/` 下共 9 个文件）**：
+  - `{P}.png`、`{P}.icl`、`{P}.ks`、`{P}.bi.csv`、`{P}.bi.c.csv`、`{P}.bk.png`、`{P}.kp.png`、`{P}.pf.png`、`{P}.ks_summary.tsv`
+  - 验收命令：`python -m pgci_preprocess check-wgdi-outputs --folder <结果目录> --prefix <P> --inter-species`
 
-- Code in this repository is licensed under the [MIT License](LICENSE).
-- External tools (`DIAMOND`, `WGDI`, `MUSCLE`, `PAML/yn00`, `Perl`, `PAL2NAL`) are installed separately under their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+---
+
+## 仓库目录结构
+
+```text
+plant-genome-preprocess-skill/
+├── SKILL.md                          # Agent Skill 主入口（交互确认 → 预检 → 执行 → 验收）
+├── README.md                         # 本说明文档
+├── CHANGELOG.md                      # 版本变更记录
+├── pyproject.toml                    # 包配置与依赖声明
+├── requirements-wgdi-validated.txt   # 已验证的 WGDI 运行时钉版依赖
+├── agents/openai.yaml                # Codex/Agent Skill 元数据
+├── bin/wgdi_entry.py                 # WGDI 统一启动入口（wgdi==0.75 + compat 补丁）
+├── src/pgci_preprocess/              # 核心源码（预处理 / inspect / scan / wgdi_run / tandem / compat）
+├── scripts/                          # 兼容入口薄壳
+├── tools/                            # PAL2NAL 安装与冒烟验证工具
+├── resources/                        # 物种缩写表、格式例外表与参考排除清单
+├── references/                       # 预处理、scan、串联清洗、输入契约与验收参考文档
+├── docs/                             # 架构决策与校验规范文档
+└── tests/                            # 自动化测试套件
+```
+
+## 安装为 AI Agent Skill
+
+将本仓库克隆或软链接到对应 Agent 的技能目录即可使用（例如 `~/.cursor/skills/plant-genome-wgdi-pipeline/`、`~/.codex/skills/plant-genome-wgdi-pipeline/` 或 `~/.agents/skills/plant-genome-wgdi-pipeline/`）。
+
+## 适用边界
+
+本工具聚焦于**第 2 步数据预处理、第 3 步 DIAMOND 同源比对与第 4 步 WGDI 统计绘图**；系统发育树构建、多重共线性比对列表、圈图绘制与 WGD 生物学定年结论（流程第 5–8 步）需由研究者结合文献与下游工具完成。
+
+---
+
+## 许可与致谢
+
+- 本仓库源代码采用 [MIT License](LICENSE)。
+- 外部依赖工具（`DIAMOND`、`WGDI`、`MUSCLE`、`PAML/yn00`、`Perl`、`PAL2NAL`）均由用户独立安装并适用各自开源许可，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

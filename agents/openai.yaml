@@ -1,4 +1,4 @@
 interface:
   display_name: "Plant Genome WGD Pipeline"
-  short_description: "Interactive preprocessing, DIAMOND, WGDI dotplot & Ks pipeline (Steps 2-4)"
-  default_prompt: "Use $plant-genome-wgdi-pipeline to inspect my plant genome data, build validated WGDI four-file bundles, and run all-species self-comparison or human-selected inter-species WGDI/Ks analysis."
+  short_description: "植物基因组预处理、DIAMOND 与 WGDI 点图/Ks 交互式流水线（第 2-4 步）"
+  default_prompt: "使用 $plant-genome-wgdi-pipeline 探查植物基因组数据目录，生成经校验的 WGDI 四件套，并运行全物种种内自比对或人工选定物种对的种间 WGDI/Ks 分析。"
